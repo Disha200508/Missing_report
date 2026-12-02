@@ -1,11 +1,319 @@
-/* MPIS frontend - plain JavaScript single-page app (no build tools needed) */
+/* MPIS frontend - bilingual (English / Hindi) single-page app */
 const $app = document.getElementById("app");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
+const I18N = {
+  en: {
+    pageTitle: "MPIS – Missing Person Identification System",
+    navRegister: "Report missing",
+    navReport: "Report a sighting",
+    navTrack: "Track a case",
+    navAdmin: "Admin login",
+    footerOrg: "Govt. Women's Institute of Technology · Major Project 2026",
+    footerNote: "AI suggestions are only leads. Every match is reviewed by a trained person before anyone is contacted.",
+    heroTitle: "Helping families find their missing loved ones, faster.",
+    heroSub: "Register a missing person, or report someone you have seen. Our face-matching system compares photos in seconds and passes possible matches to administrators to verify.",
+    btnReportMissing: "Report a missing person",
+    btnSawSomeone: "I saw someone",
+    statCases: "Cases registered",
+    statSightings: "Sightings reported",
+    statVerified: "Verified matches",
+    howItWorks: "How it works",
+    step1Title: "Register or report",
+    step1Text: "Upload a clear photo with a few details. Families register cases; anyone can report a sighting.",
+    step2Title: "AI compares faces",
+    step2Text: "The face is detected, converted to a numerical fingerprint and compared against every stored record.",
+    step3Title: "Humans verify",
+    step3Text: "Possible matches go to authorized administrators. Nothing is acted on until confirmed.",
+    step4Title: "Family is alerted",
+    step4Text: "Once verified, the family or authority is notified by WhatsApp, SMS or email.",
+    privacyTitle: "Privacy first:",
+    privacyBody: "photos are only visible to authorized administrators. Public users never see other people's photos or match results.",
+    photoLabel: "Photo *",
+    photoHint: "Clear, front-facing, good light. All image formats supported, max 10 MB.",
+    analyzingBtn: "Analysing photo…",
+    assigningId: "Assigning…",
+    regTitle: "Report a missing person",
+    regSub: "Fill in what you know. Only the name, a photo and a way to contact you are required.",
+    caseIdLabel: "Case ID:",
+    fullName: "Full name *",
+    age: "Age",
+    gender: "Gender",
+    selectOpt: "Select",
+    female: "Female",
+    male: "Male",
+    other: "Other",
+    dateMissing: "Date missing",
+    lastSeen: "Last seen location",
+    lastSeenPh: "Area, city",
+    marks: "Identifying marks / clothing",
+    contactHeading: "Your contact details",
+    contactNotice: "Used only to alert you once admin verifies a match.",
+    yourName: "Your name",
+    phoneStar: "Phone *",
+    email: "Email",
+    alertLangLabel: "Preferred WhatsApp / Email Alert Language",
+    alertLangHint: "Match alerts will be sent automatically in the language you choose.",
+    regSubmit: "Register case",
+    regSuccessTitle: "Report submitted",
+    regSuccessModalLabel: "Missing Person Case ID",
+    regSuccessText: "Please save this ID. You can use it to track the status of your case. We will contact you if an administrator verifies a possible match.",
+    regSuccessModalBody: "Your missing person report has been submitted. Save this ID to track your case.",
+    trackCaseBtn: "Track case",
+    okBtn: "OK",
+    sightTitle: "Report a sighting",
+    sightSub: "Found someone who may be lost or missing? Upload a photo and tell us where they are.",
+    sightIdLabel: "Sighting ID:",
+    whereSeen: "Where was the person seen? *",
+    whereSeenPh: "e.g. Railway station, Dehradun",
+    detailsLabel: "Details",
+    detailsPh: "Condition, clothing, who they are with…",
+    reporterName: "Your name",
+    reporterContact: "Your phone / email",
+    emergencyNotice: "If someone is in danger or needs urgent help, call the emergency number 112 first.",
+    sightSubmit: "Submit report",
+    sightModalLabel: "Sighting Reference ID",
+    trackTitle: "Track a case",
+    trackIdLabel: "Case ID",
+    trackCheck: "Check status",
+    trackResultPrefix: "Case",
+    trackIs: "is",
+    trackLastUpdated: "Last updated",
+    adminLoginTitle: "Admin login",
+    username: "Username",
+    password: "Password",
+    loginBtn: "Log in",
+    dashboardTitle: "Dashboard",
+    signedInAs: "Signed in as",
+    logoutBtn: "Log out",
+    tabMatches: "Match review",
+    tabCases: "Cases",
+    tabSightings: "Sightings",
+    tabAlerts: "Alerts",
+    matchAlertPrefix: "Match alert:",
+    reviewMatchesBtn: "Review matches",
+    ovPending: "Matches awaiting review",
+    ovTotal: "Total cases",
+    ovActive: "Active cases",
+    ovSightings: "Sightings",
+    optPending: "Pending review",
+    optVerified: "Verified",
+    optRejected: "Rejected",
+    enlargeHint: "🔍 Enlarge",
+    clickEnlarge: "🔍 Click to enlarge",
+    verifyNotifyBtn: "✓ Verify & notify family",
+    rejectBtn: "✕ Not the same person",
+    viewReportBtn: "View full report",
+    searchCasesPh: "Search name, place or ID",
+    allStatuses: "All statuses",
+    loading: "Loading…",
+    loadingReport: "Loading full report…",
+    backToAlerts: "← Back to Alerts",
+    backToDash: "Back to Dashboard",
+    sendCustomAlertBtn: "↻ Send personalized WhatsApp / Email alert",
+    markNotSameBtn: "✕ Mark as not the same person",
+    reopenBtn: "↺ Reopen for review",
+    confirmReject: "Mark this match as NOT the same person?",
+    modalVerifyTitle: "Verify Match & Personalize Family Alert",
+    modalResendTitle: "Personalize WhatsApp / Email Alert",
+    modalVerifyBtn: "✓ Verify & Send Alert",
+    modalSendNowBtn: "↻ Send Alert Now",
+    modalCancelBtn: "Cancel",
+    modalOpenWaBtn: "💬 Open in WhatsApp",
+    modalMsgLabel: "Personalized WhatsApp & Email Message",
+    modalPrefLangBadge: "Reporter's chosen alert language:",
+    modalSwitchEn: "English template",
+    modalSwitchHi: "हिंदी टेम्पलेट",
+    modalHelper: "Edit the message above as needed. Automated WhatsApp sends your full text when a 24-hour Twilio WhatsApp session is active, or click Open in WhatsApp to send directly from your own WhatsApp.",
+    modalEmptyMsg: "Please enter a message before sending.",
+    sendingText: "Sending…",
+    missingReportHeading: "Missing Person Report",
+    sightingReportHeading: "Sighting Report",
+    timelineHeading: "Case Timeline",
+    alertsForMatchHeading: "Alerts Sent for This Match",
+    noAlertsYet: "No family alerts sent for this match yet.",
+    noPendingAlerts: "No pending probable-match alerts.",
+    adminMatchAlerts: "Admin Match Alerts",
+    familyNotifsSent: "Family Notifications Sent",
+  },
+  hi: {
+    pageTitle: "MPIS – लापता व्यक्ति पहचान प्रणाली",
+    navRegister: "लापता की रिपोर्ट करें",
+    navReport: "देखे जाने की रिपोर्ट करें",
+    navTrack: "केस ट्रैक करें",
+    navAdmin: "एडमिन लॉगिन",
+    footerOrg: "गवर्नमेंट विमेंस इंस्टीट्यूट ऑफ टेक्नोलॉजी · मेजर प्रोजेक्ट 2026",
+    footerNote: "AI सुझाव केवल एक सहायता हैं। किसी से भी संपर्क करने से पहले हर मिलान की समीक्षा प्रशिक्षित अधिकारी द्वारा की जाती है।",
+    heroTitle: "परिवारों को उनके लापता प्रियजनों से तेज़ी से मिलाने में मदद।",
+    heroSub: "लापता व्यक्ति की रिपोर्ट दर्ज करें, या यदि आपने किसी को देखा है तो जानकारी दें। हमारी फेस-मैचिंग प्रणाली सेकंडों में फोटो की तुलना करती है और संभावित मिलान एडमिन को सत्यापन के लिए भेजती है।",
+    btnReportMissing: "लापता व्यक्ति की रिपोर्ट करें",
+    btnSawSomeone: "मैंने किसी को देखा है",
+    statCases: "दर्ज केस",
+    statSightings: "देखे जाने की रिपोर्ट",
+    statVerified: "सत्यापित मिलान",
+    howItWorks: "यह कैसे काम करता है",
+    step1Title: "रिपोर्ट दर्ज करें",
+    step1Text: "कुछ विवरण के साथ स्पष्ट फोटो अपलोड करें। परिवार केस दर्ज करते हैं; कोई भी व्यक्ति देखे जाने की रिपोर्ट दे सकता है।",
+    step2Title: "AI चेहरे की तुलना करता है",
+    step2Text: "चेहरे की पहचान कर उसे एक डिजिटल फिंगरप्रिंट में बदला जाता है और सभी रिकॉर्ड से मिलान किया जाता है।",
+    step3Title: "अधिकारी सत्यापन करते हैं",
+    step3Text: "संभावित मिलान अधिकृत एडमिन के पास जाते हैं। पुष्टि होने तक कोई कार्रवाई नहीं की जाती।",
+    step4Title: "परिवार को सूचना",
+    step4Text: "सत्यापित होने पर परिवार को व्हाट्सएप, SMS या ईमेल द्वारा तुरंत सूचित किया जाता है।",
+    privacyTitle: "गोपनीयता प्राथमिकता:",
+    privacyBody: "फोटो केवल अधिकृत एडमिन को ही दिखाई देते हैं। आम उपयोगकर्ता दूसरों की फोटो या मिलान परिणाम कभी नहीं देख सकते।",
+    photoLabel: "फोटो *",
+    photoHint: "साफ, सामने से ली गई, अच्छी रोशनी वाली फोटो। सभी इमेज फॉर्मेट समर्थित, अधिकतम 10 MB।",
+    analyzingBtn: "फोटो की जाँच हो रही है…",
+    assigningId: "आईडी तैयार हो रही है…",
+    regTitle: "लापता व्यक्ति की रिपोर्ट करें",
+    regSub: "जो जानकारी उपलब्ध है वह भरें। केवल नाम, एक फोटो और संपर्क विवरण आवश्यक हैं।",
+    caseIdLabel: "केस आईडी:",
+    fullName: "पूरा नाम *",
+    age: "उम्र",
+    gender: "लिंग",
+    selectOpt: "चुनें",
+    female: "महिला",
+    male: "पुरुष",
+    other: "अन्य",
+    dateMissing: "लापता होने की तारीख",
+    lastSeen: "अंतिम बार देखे जाने का स्थान",
+    lastSeenPh: "क्षेत्र, शहर",
+    marks: "पहचान चिह्न / कपड़े",
+    contactHeading: "आपका संपर्क विवरण",
+    contactNotice: "एडमिन द्वारा मिलान सत्यापित होने पर ही आपको सूचित करने के लिए उपयोग किया जाता है।",
+    yourName: "आपका नाम",
+    phoneStar: "फ़ोन नंबर *",
+    email: "ईमेल",
+    alertLangLabel: "व्हाट्सएप / ईमेल सूचना की भाषा चुनें",
+    alertLangHint: "मिलान की पुष्टि होने पर व्हाट्सएप और ईमेल संदेश इसी भाषा में भेजा जाएगा।",
+    regSubmit: "केस दर्ज करें",
+    regSuccessTitle: "रिपोर्ट सबमिट हो गई",
+    regSuccessModalLabel: "लापता व्यक्ति केस आईडी",
+    regSuccessText: "कृपया यह आईडी सुरक्षित रखें। इसका उपयोग आप अपने केस की स्थिति ट्रैक करने के लिए कर सकते हैं। संभावित मिलान सत्यापित होने पर हम आपसे संपर्क करेंगे।",
+    regSuccessModalBody: "आपकी लापता व्यक्ति की रिपोर्ट दर्ज हो गई है। केस ट्रैक करने के लिए यह आईडी सहेजें।",
+    trackCaseBtn: "केस ट्रैक करें",
+    okBtn: "ठीक है",
+    sightTitle: "देखे जाने की रिपोर्ट करें",
+    sightSub: "क्या आपने किसी खोए या लापता व्यक्ति को देखा है? फोटो अपलोड करें और स्थान बताएं।",
+    sightIdLabel: "साइटिंग आईडी:",
+    whereSeen: "व्यक्ति को कहाँ देखा गया? *",
+    whereSeenPh: "जैसे: रेलवे स्टेशन, देहरादून",
+    detailsLabel: "विवरण",
+    detailsPh: "स्थिति, कपड़े, किसके साथ थे…",
+    reporterName: "आपका नाम",
+    reporterContact: "आपका फ़ोन / ईमेल",
+    emergencyNotice: "यदि कोई खतरे में है या तत्काल सहायता की आवश्यकता है, तो पहले आपातकालीन नंबर 112 पर कॉल करें।",
+    sightSubmit: "रिपोर्ट सबमिट करें",
+    sightModalLabel: "साइटिंग संदर्भ आईडी",
+    trackTitle: "केस ट्रैक करें",
+    trackIdLabel: "केस आईडी",
+    trackCheck: "स्थिति देखें",
+    trackResultPrefix: "केस",
+    trackIs: "की स्थिति:",
+    trackLastUpdated: "अंतिम अपडेट",
+    adminLoginTitle: "एडमिन लॉगिन",
+    username: "यूज़रनेम",
+    password: "पासवर्ड",
+    loginBtn: "लॉग इन करें",
+    dashboardTitle: "डैशबोर्ड",
+    signedInAs: "लॉग इन:",
+    logoutBtn: "लॉग आउट",
+    tabMatches: "मिलान समीक्षा",
+    tabCases: "केस",
+    tabSightings: "देखे गए मामले",
+    tabAlerts: "अलर्ट",
+    matchAlertPrefix: "मिलान सूचना:",
+    reviewMatchesBtn: "मिलान देखें",
+    ovPending: "समीक्षा के लिए मिलान",
+    ovTotal: "कुल केस",
+    ovActive: "सक्रिय केस",
+    ovSightings: "देखे गए मामले",
+    optPending: "समीक्षा बाकी",
+    optVerified: "सत्यापित",
+    optRejected: "अस्वीकृत",
+    enlargeHint: "🔍 बड़ा देखें",
+    clickEnlarge: "🔍 बड़ा देखने के लिए क्लिक करें",
+    verifyNotifyBtn: "✓ सत्यापित करें और परिवार को सूचित करें",
+    rejectBtn: "✕ एक ही व्यक्ति नहीं है",
+    viewReportBtn: "पूरी रिपोर्ट देखें",
+    searchCasesPh: "नाम, स्थान या आईडी खोजें",
+    allStatuses: "सभी स्थितियाँ",
+    loading: "लोड हो रहा है…",
+    loadingReport: "पूरी रिपोर्ट लोड हो रही है…",
+    backToAlerts: "← अलर्ट पर वापस जाएं",
+    backToDash: "डैशबोर्ड पर वापस जाएं",
+    sendCustomAlertBtn: "↻ व्यक्तिगत व्हाट्सएप / ईमेल संदेश भेजें",
+    markNotSameBtn: "✕ एक ही व्यक्ति नहीं मानें",
+    reopenBtn: "↺ पुनः समीक्षा के लिए खोलें",
+    confirmReject: "क्या आप इस मिलान को अलग व्यक्ति के रूप में चिह्नित करना चाहते हैं?",
+    modalVerifyTitle: "मिलान सत्यापित करें और संदेश संपादित करें",
+    modalResendTitle: "व्हाट्सएप / ईमेल संदेश संपादित करें",
+    modalVerifyBtn: "✓ सत्यापित करें और संदेश भेजें",
+    modalSendNowBtn: "↻ अभी संदेश भेजें",
+    modalCancelBtn: "रद्द करें",
+    modalOpenWaBtn: "💬 व्हाट्सएप में खोलें",
+    modalMsgLabel: "व्यक्तिगत व्हाट्सएप और ईमेल संदेश",
+    modalPrefLangBadge: "रिपोर्टर द्वारा चुनी गई भाषा:",
+    modalSwitchEn: "English template",
+    modalSwitchHi: "हिंदी टेम्पलेट",
+    modalHelper: "आप आवश्यकतानुसार ऊपर संदेश बदल सकते हैं। 24 घंटे का ट्विलियो व्हाट्सएप सत्र सक्रिय होने पर पूरा संदेश स्वतः भेजा जाएगा, या सीधे अपने व्हाट्सएप से भेजने के लिए 'व्हाट्सएप में खोलें' चुनें।",
+    modalEmptyMsg: "कृपया भेजने से पहले एक संदेश लिखें।",
+    sendingText: "भेजा जा रहा है…",
+    missingReportHeading: "लापता व्यक्ति रिपोर्ट",
+    sightingReportHeading: "देखे जाने की रिपोर्ट",
+    timelineHeading: "केस टाइमलाइन",
+    alertsForMatchHeading: "इस मिलान के लिए भेजे गए अलर्ट",
+    noAlertsYet: "इस मिलान के लिए अभी कोई पारिवारिक अलर्ट नहीं भेजा गया है।",
+    noPendingAlerts: "समीक्षा के लिए कोई संभावित मिलान अलर्ट नहीं है।",
+    adminMatchAlerts: "एडमिन मिलान अलर्ट",
+    familyNotifsSent: "परिवार को भेजी गई सूचनाएं",
+  }
+};
+
+let lang = localStorage.getItem("mpis_lang") === "hi" ? "hi" : "en";
+const t = key => (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+
+function buildAlertTemplates({ contactName, personName, caseCode, loc }){
+  const enContact = contactName || "Family";
+  const hiContact = contactName || "परिवार";
+  const enPerson = personName || "the missing person";
+  const hiPerson = personName || "लापता व्यक्ति";
+  const enLoc = loc || "the reported area";
+  const hiLoc = loc || "रिपोर्ट किया गया क्षेत्र";
+  return {
+    en: `Dear ${enContact}, MPIS Update: A possible sighting of ${enPerson} (${caseCode}) has been verified near ${enLoc}. An officer will contact you shortly. Track case: https://missing-report.onrender.com/#/track`,
+    hi: `नमस्ते ${hiContact}, MPIS सूचना: ${hiPerson} (${caseCode}) के संभावित देखे जाने की पुष्टि ${hiLoc} के पास हुई है। हमारे अधिकारी शीघ्र आपसे संपर्क करेंगे। केस ट्रैक करें: https://missing-report.onrender.com/#/track`,
+  };
+}
+
+function applyChromeLanguage(){
+  document.documentElement.lang = lang;
+  document.title = t("pageTitle");
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const key = el.getAttribute("data-i18n");
+    if (key) el.textContent = t(key);
+  });
+  document.querySelectorAll(".lang-switch button[data-lang]").forEach(btn => {
+    btn.classList.toggle("on", btn.dataset.lang === lang);
+  });
+}
+
+document.querySelectorAll(".lang-switch button[data-lang]").forEach(btn => {
+  btn.onclick = () => {
+    const nextLang = btn.dataset.lang === "hi" ? "hi" : "en";
+    if (nextLang === lang) return;
+    lang = nextLang;
+    localStorage.setItem("mpis_lang", lang);
+    applyChromeLanguage();
+    router();
+  };
+});
+
 function toast(msg){
-  const t = document.getElementById("toast");
-  t.textContent = msg; t.classList.add("show");
-  setTimeout(() => t.classList.remove("show"), 3000);
+  const el = document.getElementById("toast");
+  el.textContent = msg; el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), 3200);
 }
 
 function openLightbox(src, caption = ""){
@@ -57,6 +365,7 @@ const img = n => "/api/admin/images/" + String(n || "").split("/").map(encodeURI
 /* ------------------------------------------------ router */
 const routes = {"/": home, "/register": registerPage, "/report": reportPage, "/track": trackPage, "/admin": adminPage};
 function router(){
+  applyChromeLanguage();
   const path = location.hash.replace("#","") || "/";
   const reportMatch = path.match(/^\/admin\/report\/(\d+)$/);
   if (reportMatch) {
@@ -75,37 +384,36 @@ document.getElementById("burger").onclick = () => document.getElementById("menu"
 async function home(){
   $app.innerHTML = `
   <section class="hero"><div class="in">
-    <h1>Helping families find their missing loved ones, faster.</h1>
-    <p>Register a missing person, or report someone you have seen. Our face-matching system compares photos in seconds
-       and passes possible matches to administrators to verify.</p>
+    <h1>${esc(t("heroTitle"))}</h1>
+    <p>${esc(t("heroSub"))}</p>
     <div class="btns">
-      <a class="btn accent" href="#/register">Report a missing person</a>
-      <a class="btn ghost" href="#/report">I saw someone</a>
+      <a class="btn accent" href="#/register">${esc(t("btnReportMissing"))}</a>
+      <a class="btn ghost" href="#/report">${esc(t("btnSawSomeone"))}</a>
     </div>
   </div></section>
   <div class="stats" id="stats"></div>
   <div class="wrap">
-    <h2 class="section-title">How it works</h2>
+    <h2 class="section-title">${esc(t("howItWorks"))}</h2>
     <div class="grid">
-      <div class="card"><div class="num">1</div><h3>Register or report</h3><p>Upload a clear photo with a few details. Families register cases; anyone can report a sighting.</p></div>
-      <div class="card"><div class="num">2</div><h3>AI compares faces</h3><p>The face is detected, converted to a numerical fingerprint and compared against every stored record.</p></div>
-      <div class="card"><div class="num">3</div><h3>Humans verify</h3><p>Possible matches go to authorized administrators. Nothing is acted on until confirmed.</p></div>
-      <div class="card"><div class="num">4</div><h3>Family is alerted</h3><p>Once verified, the family or authority is notified by SMS or email.</p></div>
+      <div class="card"><div class="num">1</div><h3>${esc(t("step1Title"))}</h3><p>${esc(t("step1Text"))}</p></div>
+      <div class="card"><div class="num">2</div><h3>${esc(t("step2Title"))}</h3><p>${esc(t("step2Text"))}</p></div>
+      <div class="card"><div class="num">3</div><h3>${esc(t("step3Title"))}</h3><p>${esc(t("step3Text"))}</p></div>
+      <div class="card"><div class="num">4</div><h3>${esc(t("step4Title"))}</h3><p>${esc(t("step4Text"))}</p></div>
     </div>
-    <div class="notice" style="margin-top:28px"><strong>Privacy first:</strong> photos are only visible to authorized administrators. Public users never see other people's photos or match results.</div>
+    <div class="notice" style="margin-top:28px"><strong>${esc(t("privacyTitle"))}</strong> ${esc(t("privacyBody"))}</div>
   </div>`;
   try{
     const s = await api("/stats");
     document.getElementById("stats").innerHTML =
-      `<div class="stat"><b>${s.cases}</b><span>Cases registered</span></div>
-       <div class="stat"><b>${s.sightings}</b><span>Sightings reported</span></div>
-       <div class="stat"><b>${s.verified}</b><span>Verified matches</span></div>`;
+      `<div class="stat"><b>${s.cases}</b><span>${esc(t("statCases"))}</span></div>
+       <div class="stat"><b>${s.sightings}</b><span>${esc(t("statSightings"))}</span></div>
+       <div class="stat"><b>${s.verified}</b><span>${esc(t("statVerified"))}</span></div>`;
   }catch(e){}
 }
 
 /* ------------------------------------------------ shared form helpers */
 function photoField(){
-  return `<label>Photo *<small>Clear, front-facing, good light. All image formats supported, max 10 MB.</small>
+  return `<label>${esc(t("photoLabel"))}<small>${esc(t("photoHint"))}</small>
     <div class="drop"><input type="file" name="photo" id="photo" accept="image/*,.jpg,.jpeg,.png,.webp,.bmp,.gif,.tiff,.tif,.jfif,.avif,.heic,.heif,.ico" required>
     <img id="preview" alt="" hidden></div></label>`;
 }
@@ -119,7 +427,7 @@ function submitForm(form, endpoint, onDone){
   form.onsubmit = async e => {
     e.preventDefault();
     const btn = form.querySelector("button[type=submit]"), er = form.querySelector(".error");
-    er.textContent = ""; btn.disabled = true; const old = btn.textContent; btn.textContent = "Analysing photo…";
+    er.textContent = ""; btn.disabled = true; const old = btn.textContent; btn.textContent = t("analyzingBtn");
     try { onDone(await api(endpoint, {method:"POST", body:new FormData(form)})); }
     catch(ex){ er.textContent = ex.message; btn.disabled = false; btn.textContent = old; }
   };
@@ -137,7 +445,7 @@ function showReportModal(title, idLabel, idValue, message, extraLinkHtml = ""){
     </div>
     <div class="actions">
       ${extraLinkHtml}
-      <button class="btn small" id="ok-modal">OK</button>
+      <button class="btn small" id="ok-modal">${esc(t("okBtn"))}</button>
     </div>
   </div>`;
   document.body.appendChild(m);
@@ -155,30 +463,39 @@ function waDigits(phone){
   return digits;
 }
 
-function openAlertModal({ title, submitLabel, contactName, phone, email, defaultMessage, onSend }){
+function openAlertModal({ title, submitLabel, contactName, phone, email, preferredLang = "en", templates, onSend }){
   const existing = document.getElementById("alert-compose-modal");
   if (existing) existing.remove();
   const digits = waDigits(phone);
+  const pref = preferredLang === "hi" ? "hi" : "en";
+  const prefLabel = pref === "hi" ? "हिंदी (Hindi)" : "English";
+  const defaultMessage = templates[pref] || templates.en;
+
   const m = document.createElement("div");
   m.id = "alert-compose-modal";
   m.className = "modal";
-  m.innerHTML = `<div class="box" style="max-width:540px">
+  m.innerHTML = `<div class="box" style="max-width:560px">
     <h2 style="margin-bottom:8px">${esc(title)}</h2>
-    <div class="facts" style="margin-bottom:12px">
+    <div class="facts" style="margin-bottom:8px">
       <strong>To:</strong> ${esc(contactName || "Family")}
       ${phone ? ` · <strong>WhatsApp / Phone:</strong> ${esc(phone)}` : ""}
       ${email ? ` · <strong>Email:</strong> ${esc(email)}` : ""}
     </div>
-    <label>Personalized WhatsApp &amp; Email Message
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+      <span class="pill ${pref === "hi" ? "Verified" : "Active"}">🌐 ${esc(t("modalPrefLangBadge"))} ${esc(prefLabel)}</span>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="btn ghost small" id="tpl-en">${esc(t("modalSwitchEn"))}</button>
+        <button type="button" class="btn ghost small" id="tpl-hi">${esc(t("modalSwitchHi"))}</button>
+      </div>
+    </div>
+    <label>${esc(t("modalMsgLabel"))}
       <textarea id="custom-alert-msg" rows="5" maxlength="800" style="margin-top:4px">${esc(defaultMessage)}</textarea>
     </label>
-    <div class="notice" style="margin-top:10px;font-size:.84rem">
-      Edit the message above as needed. Automated WhatsApp sends your full text when a 24-hour Twilio WhatsApp session is active, or click <strong>Open in WhatsApp</strong> to send directly from your own WhatsApp.
-    </div>
+    <div class="notice" style="margin-top:10px;font-size:.84rem">${esc(t("modalHelper"))}</div>
     <div class="error" id="alert-modal-err" style="margin-top:8px"></div>
     <div class="actions" style="justify-content:flex-end;margin-top:14px">
-      <button class="btn ghost small" type="button" id="cancel-alert-modal">Cancel</button>
-      ${digits ? `<a class="btn ghost small" id="wa-direct-link" target="_blank" rel="noopener noreferrer">💬 Open in WhatsApp</a>` : ""}
+      <button class="btn ghost small" type="button" id="cancel-alert-modal">${esc(t("modalCancelBtn"))}</button>
+      ${digits ? `<a class="btn ghost small" id="wa-direct-link" target="_blank" rel="noopener noreferrer">${esc(t("modalOpenWaBtn"))}</a>` : ""}
       <button class="btn ok small" type="button" id="send-alert-modal">${esc(submitLabel)}</button>
     </div>
   </div>`;
@@ -198,16 +515,19 @@ function openAlertModal({ title, submitLabel, contactName, phone, email, default
   updateWaHref();
   ta.addEventListener("input", updateWaHref);
 
+  m.querySelector("#tpl-en").onclick = () => { ta.value = templates.en; updateWaHref(); };
+  m.querySelector("#tpl-hi").onclick = () => { ta.value = templates.hi; updateWaHref(); };
+
   m.onclick = e => { if (e.target === m) close(); };
   m.querySelector("#cancel-alert-modal").onclick = close;
 
   sendBtn.onclick = async () => {
     const msg = ta.value.trim();
-    if (!msg) { errEl.textContent = "Please enter a message before sending."; return; }
+    if (!msg) { errEl.textContent = t("modalEmptyMsg"); return; }
     errEl.textContent = "";
     sendBtn.disabled = true;
     const oldText = sendBtn.textContent;
-    sendBtn.textContent = "Sending…";
+    sendBtn.textContent = t("sendingText");
     try {
       await onSend(msg);
       close();
@@ -221,24 +541,33 @@ function openAlertModal({ title, submitLabel, contactName, phone, email, default
 
 /* ------------------------------------------------ register missing */
 function registerPage(){
-  $app.innerHTML = `<div class="wrap narrow"><h1>Report a missing person</h1>
-  <p>Fill in what you know. Only the name, a photo and a way to contact you are required.</p>
-  <div class="notice" style="margin-bottom:14px">Case ID: <strong id="preview-id">Assigning…</strong></div>
+  $app.innerHTML = `<div class="wrap narrow"><h1>${esc(t("regTitle"))}</h1>
+  <p>${esc(t("regSub"))}</p>
+  <div class="notice" style="margin-bottom:14px">${esc(t("caseIdLabel"))} <strong id="preview-id">${esc(t("assigningId"))}</strong></div>
   <form class="card" id="f">
-    <div class="row"><label>Full name *<input name="name" required maxlength="100"></label>
-      <label>Age<input name="age" type="number" min="0" max="120"></label></div>
-    <div class="row"><label>Gender<select name="gender"><option value="">Select</option><option>Female</option><option>Male</option><option>Other</option></select></label>
-      <label>Date missing<input name="date_missing" type="date"></label></div>
-    <label>Last seen location<input name="last_seen_location" placeholder="Area, city"></label>
-    <label>Identifying marks / clothing<textarea name="marks" rows="2" maxlength="500"></textarea></label>
+    <div class="row"><label>${esc(t("fullName"))}<input name="name" required maxlength="100"></label>
+      <label>${esc(t("age"))}<input name="age" type="number" min="0" max="120"></label></div>
+    <div class="row"><label>${esc(t("gender"))}<select name="gender"><option value="">${esc(t("selectOpt"))}</option><option value="Female">${esc(t("female"))}</option><option value="Male">${esc(t("male"))}</option><option value="Other">${esc(t("other"))}</option></select></label>
+      <label>${esc(t("dateMissing"))}<input name="date_missing" type="date"></label></div>
+    <label>${esc(t("lastSeen"))}<input name="last_seen_location" placeholder="${esc(t("lastSeenPh"))}"></label>
+    <label>${esc(t("marks"))}<textarea name="marks" rows="2" maxlength="500"></textarea></label>
     ${photoField()}
-    <h3 style="margin:6px 0 0">Your contact details</h3>
-    <div class="notice">Used only to alert you once admin verifies a match.</div>
-    <div class="row"><label>Your name<input name="contact_name"></label>
-      <label>Phone *<input name="contact_phone" placeholder="+91 98765 43210"></label></div>
-    <label>Email<input name="contact_email" type="email"></label>
+    <h3 style="margin:6px 0 0">${esc(t("contactHeading"))}</h3>
+    <div class="notice">${esc(t("contactNotice"))}</div>
+    <div class="row"><label>${esc(t("yourName"))}<input name="contact_name"></label>
+      <label>${esc(t("phoneStar"))}<input name="contact_phone" placeholder="+91 98765 43210"></label></div>
+    <div class="row">
+      <label>${esc(t("email"))}<input name="contact_email" type="email"></label>
+      <label>${esc(t("alertLangLabel"))}
+        <select name="preferred_language" id="pref-lang">
+          <option value="en" ${lang === "en" ? "selected" : ""}>English</option>
+          <option value="hi" ${lang === "hi" ? "selected" : ""}>हिंदी (Hindi)</option>
+        </select>
+        <small>${esc(t("alertLangHint"))}</small>
+      </label>
+    </div>
     <div class="error"></div>
-    <button class="btn accent" type="submit">Register case</button>
+    <button class="btn accent" type="submit">${esc(t("regSubmit"))}</button>
   </form></div>`;
   api("/next-ids").then(r => {
     const el = document.getElementById("preview-id");
@@ -246,34 +575,34 @@ function registerPage(){
   }).catch(() => {});
   wirePreview();
   submitForm(document.getElementById("f"), "/cases", r => {
-    $app.innerHTML = `<div class="wrap narrow"><div class="success"><p>Report submitted</p>
-      <div class="big">Case ID: ${esc(r.case_id)}</div>
-      <p>Please save this ID. You can use it to <a href="#/track">track the status</a> of your case.
-      We will contact you if an administrator verifies a possible match.</p></div></div>`;
+    $app.innerHTML = `<div class="wrap narrow"><div class="success"><p>${esc(t("regSuccessTitle"))}</p>
+      <div class="big">${esc(t("caseIdLabel"))} ${esc(r.case_id)}</div>
+      <p>${esc(t("regSuccessText"))} <a href="#/track">${esc(t("trackCaseBtn"))}</a></p></div></div>`;
     showReportModal(
-      "Report submitted",
-      "Missing Person Case ID",
+      t("regSuccessTitle"),
+      t("regSuccessModalLabel"),
       r.case_id,
-      "Your missing person report has been submitted. Save this ID to track your case.",
-      `<a class="btn ghost small" href="#/track">Track case</a>`
+      t("regSuccessModalBody"),
+      `<a class="btn ghost small" href="#/track">${esc(t("trackCaseBtn"))}</a>`
     );
   });
 }
 
 /* ------------------------------------------------ report sighting */
 function reportPage(){
-  $app.innerHTML = `<div class="wrap narrow"><h1>Report a sighting</h1>
-  <p>Found someone who may be lost or missing? Upload a photo and tell us where they are.</p>
-  <div class="notice" style="margin-bottom:14px">Sighting ID: <strong id="preview-id">Assigning…</strong></div>
+  $app.innerHTML = `<div class="wrap narrow"><h1>${esc(t("sightTitle"))}</h1>
+  <p>${esc(t("sightSub"))}</p>
+  <div class="notice" style="margin-bottom:14px">${esc(t("sightIdLabel"))} <strong id="preview-id">${esc(t("assigningId"))}</strong></div>
   <form class="card" id="f">
+    <input type="hidden" name="report_language" value="${esc(lang)}">
     ${photoField()}
-    <label>Where was the person seen? *<input name="location" required placeholder="e.g. Railway station, Dehradun"></label>
-    <label>Details<textarea name="description" rows="3" maxlength="800" placeholder="Condition, clothing, who they are with…"></textarea></label>
-    <div class="row"><label>Your name<input name="reporter_name"></label>
-      <label>Your phone / email<input name="reporter_contact"></label></div>
-    <div class="notice">If someone is in danger or needs urgent help, call the emergency number <strong>112</strong> first.</div>
+    <label>${esc(t("whereSeen"))}<input name="location" required placeholder="${esc(t("whereSeenPh"))}"></label>
+    <label>${esc(t("detailsLabel"))}<textarea name="description" rows="3" maxlength="800" placeholder="${esc(t("detailsPh"))}"></textarea></label>
+    <div class="row"><label>${esc(t("reporterName"))}<input name="reporter_name"></label>
+      <label>${esc(t("reporterContact"))}<input name="reporter_contact"></label></div>
+    <div class="notice">${esc(t("emergencyNotice"))}</div>
     <div class="error"></div>
-    <button class="btn accent" type="submit">Submit report</button>
+    <button class="btn accent" type="submit">${esc(t("sightSubmit"))}</button>
   </form></div>`;
   api("/next-ids").then(r => {
     const el = document.getElementById("preview-id");
@@ -281,12 +610,12 @@ function reportPage(){
   }).catch(() => {});
   wirePreview();
   submitForm(document.getElementById("f"), "/sightings", r => {
-    $app.innerHTML = `<div class="wrap narrow"><div class="success"><p>Report submitted</p>
-      <div class="big">Sighting ID: ${esc(r.sighting_id)}</div>
+    $app.innerHTML = `<div class="wrap narrow"><div class="success"><p>${esc(t("regSuccessTitle"))}</p>
+      <div class="big">${esc(t("sightIdLabel"))} ${esc(r.sighting_id)}</div>
       <p>${esc(r.message)}</p></div></div>`;
     showReportModal(
-      "Report submitted",
-      "Sighting Reference ID",
+      t("regSuccessTitle"),
+      t("sightModalLabel"),
       r.sighting_id,
       r.message
     );
@@ -295,17 +624,17 @@ function reportPage(){
 
 /* ------------------------------------------------ track */
 function trackPage(){
-  $app.innerHTML = `<div class="wrap narrow"><h1>Track a case</h1>
-  <form class="card" id="f"><label>Case ID<input id="cid" type="text" required placeholder="e.g. MP-2026-0001"></label>
-  <div class="error"></div><button class="btn" type="submit">Check status</button><div id="out"></div></form></div>`;
+  $app.innerHTML = `<div class="wrap narrow"><h1>${esc(t("trackTitle"))}</h1>
+  <form class="card" id="f"><label>${esc(t("trackIdLabel"))}<input id="cid" type="text" required placeholder="e.g. MP-2026-0001"></label>
+  <div class="error"></div><button class="btn" type="submit">${esc(t("trackCheck"))}</button><div id="out"></div></form></div>`;
   document.getElementById("f").onsubmit = async e => {
     e.preventDefault();
     const out = document.getElementById("out"), er = e.target.querySelector(".error"); er.textContent = ""; out.innerHTML = "";
     try{
       const cid = document.getElementById("cid").value.trim();
       const r = await api(`/cases/${encodeURIComponent(cid)}/status`);
-      out.innerHTML = `<p>Case <strong>${esc(r.id)}</strong> is <span class="pill ${esc(r.status)}">${esc(r.status)}</span>
-        <br><small>Last updated ${esc(r.updated_at)}</small></p>`;
+      out.innerHTML = `<p>${esc(t("trackResultPrefix"))} <strong>${esc(r.id)}</strong> ${esc(t("trackIs"))} <span class="pill ${esc(r.status)}">${esc(r.status)}</span>
+        <br><small>${esc(t("trackLastUpdated"))} ${esc(r.updated_at)}</small></p>`;
     }catch(ex){ er.textContent = ex.message; }
   };
 }
@@ -317,10 +646,10 @@ async function adminPage(){
   dashboard(me.user);
 }
 function loginView(){
-  $app.innerHTML = `<div class="wrap narrow"><h1>Admin login</h1>
-  <form class="card" id="f"><label>Username<input name="u" autocomplete="username" required></label>
-  <label>Password<input name="p" type="password" autocomplete="current-password" required></label>
-  <div class="error"></div><button class="btn" type="submit">Log in</button></form></div>`;
+  $app.innerHTML = `<div class="wrap narrow"><h1>${esc(t("adminLoginTitle"))}</h1>
+  <form class="card" id="f"><label>${esc(t("username"))}<input name="u" autocomplete="username" required></label>
+  <label>${esc(t("password"))}<input name="p" type="password" autocomplete="current-password" required></label>
+  <div class="error"></div><button class="btn" type="submit">${esc(t("loginBtn"))}</button></form></div>`;
   document.getElementById("f").onsubmit = async e => {
     e.preventDefault(); const er = e.target.querySelector(".error"); er.textContent = "";
     try{ await postJSON("/login", {username:e.target.u.value, password:e.target.p.value}); adminPage(); }
@@ -328,16 +657,16 @@ function loginView(){
   };
 }
 
-const TABS = [["matches","Match review"],["cases","Cases"],["sightings","Sightings"],["alerts","Alerts"]];
 let tab = "matches", currentUser = "";
 async function dashboard(user){
   currentUser = user;
+  const tabs = [["matches", t("tabMatches")], ["cases", t("tabCases")], ["sightings", t("tabSightings")], ["alerts", t("tabAlerts")]];
   $app.innerHTML = `<div class="wrap">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-      <h1>Dashboard</h1><div>Signed in as <strong>${esc(user)}</strong> <button class="btn ghost small" id="out">Log out</button></div></div>
+      <h1>${esc(t("dashboardTitle"))}</h1><div>${esc(t("signedInAs"))} <strong>${esc(user)}</strong> <button class="btn ghost small" id="out">${esc(t("logoutBtn"))}</button></div></div>
     <div id="alert-banner"></div>
     <div id="ov" class="grid" style="margin-bottom:22px"></div>
-    <div class="tabs">${TABS.map(([k,l]) => `<button data-t="${k}" class="${k===tab?"on":""}">${l}</button>`).join("")}</div>
+    <div class="tabs">${tabs.map(([k,l]) => `<button data-t="${k}" class="${k===tab?"on":""}">${esc(l)}</button>`).join("")}</div>
     <div id="pane"></div></div>`;
   document.getElementById("out").onclick = async () => { await postJSON("/logout"); loginView(); };
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { tab = b.dataset.t; dashboard(user); });
@@ -345,72 +674,78 @@ async function dashboard(user){
     const o = await api("/admin/overview");
     if (o.pending_matches > 0){
       const ab = document.getElementById("alert-banner");
+      const msgText = lang === "hi"
+        ? `${o.pending_matches} संभावित चेहरे का मिलान एडमिन सत्यापन की प्रतीक्षा में है।`
+        : `${o.pending_matches} probable face ${o.pending_matches===1?"match":"matches"} detected and awaiting admin verification.`;
       ab.innerHTML = `<div class="notice" style="margin-bottom:18px;border-left-color:var(--accent);background:rgba(232,116,59,.12);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-        <div><strong>Match alert:</strong> ${o.pending_matches} probable face ${o.pending_matches===1?"match":"matches"} detected and awaiting admin verification.</div>
-        ${tab !== "matches" ? `<button class="btn accent small" id="go-matches">Review matches</button>` : ""}
+        <div><strong>${esc(t("matchAlertPrefix"))}</strong> ${esc(msgText)}</div>
+        ${tab !== "matches" ? `<button class="btn accent small" id="go-matches">${esc(t("reviewMatchesBtn"))}</button>` : ""}
       </div>`;
       const gm = document.getElementById("go-matches");
       if (gm) gm.onclick = () => { tab = "matches"; dashboard(user); };
       const abtn = document.querySelector('.tabs button[data-t="alerts"]');
-      if (abtn) abtn.textContent = `Alerts (${o.pending_matches})`;
+      if (abtn) abtn.textContent = `${t("tabAlerts")} (${o.pending_matches})`;
     }
     document.getElementById("ov").innerHTML =
-      `<div class="stat"><b>${o.pending_matches}</b><span>Matches awaiting review</span></div>
-       <div class="stat"><b>${Object.values(o.by_status).reduce((a,b)=>a+b,0)}</b><span>Total cases</span></div>
-       <div class="stat"><b>${o.by_status["Active"]}</b><span>Active cases</span></div>
-       <div class="stat"><b>${o.sightings}</b><span>Sightings</span></div>`;
+      `<div class="stat"><b>${o.pending_matches}</b><span>${esc(t("ovPending"))}</span></div>
+       <div class="stat"><b>${Object.values(o.by_status).reduce((a,b)=>a+b,0)}</b><span>${esc(t("ovTotal"))}</span></div>
+       <div class="stat"><b>${o.by_status["Active"]}</b><span>${esc(t("ovActive"))}</span></div>
+       <div class="stat"><b>${o.sightings}</b><span>${esc(t("ovSightings"))}</span></div>`;
   }catch(e){ if (e.status===401) return loginView(); }
   ({matches:matchesPane, cases:casesPane, sightings:sightingsPane, alerts:alertsPane})[tab](document.getElementById("pane"));
 }
 
 async function matchesPane(p){
-  p.innerHTML = `<div class="toolbar"><select id="ms"><option value="pending">Pending review</option>
-    <option value="verified">Verified</option><option value="rejected">Rejected</option></select></div><div id="list"></div>`;
+  p.innerHTML = `<div class="toolbar"><select id="ms"><option value="pending">${esc(t("optPending"))}</option>
+    <option value="verified">${esc(t("optVerified"))}</option><option value="rejected">${esc(t("optRejected"))}</option></select></div><div id="list"></div>`;
   const sel = document.getElementById("ms");
   const load = async () => {
     const list = document.getElementById("list"), rows = await api("/admin/matches?status="+sel.value);
     if (!rows.length){ list.innerHTML = `<div class="empty">No ${sel.value} matches.</div>`; return; }
     list.innerHTML = rows.map(m => {
       const lvl = m.score >= 75 ? "hi" : m.score >= 50 ? "mid" : "lo";
+      const prefBadge = m.preferred_language === "hi" ? `<span class="pill Verified">हिंदी अलर्ट</span>` : `<span class="pill Active">EN Alert</span>`;
       return `<div class="card" style="margin-bottom:16px"><div class="match">
         <div>
           <div class="img-wrap" data-zoom="${img(m.case_photo)}" data-cap="${esc(m.case_code || "#"+m.case_id)} · ${esc(m.name)}">
             <img src="${img(m.case_photo)}" alt="Missing person">
-            <span class="enlarge-hint">🔍 Enlarge</span>
+            <span class="enlarge-hint">${esc(t("enlargeHint"))}</span>
           </div>
-          <div class="facts" style="margin-top:8px"><strong>${esc(m.case_code || "#"+m.case_id)}: ${esc(m.name)}</strong><br>
+          <div class="facts" style="margin-top:8px"><strong>${esc(m.case_code || "#"+m.case_id)}: ${esc(m.name)}</strong> ${prefBadge}<br>
             ${m.age ?? "?"} yrs · ${esc(m.gender||"-")}<br>Last seen: ${esc(m.last_seen_location||"-")}</div>
         </div>
         <div class="score ${lvl}"><b>${m.score}%</b>match<br><span class="pill ${m.status}">${m.status}</span></div>
         <div>
           <div class="img-wrap" data-zoom="${img(m.sighting_photo)}" data-cap="${esc(m.sighting_code || "#"+m.sighting_id)} · ${esc(m.sighting_location)}">
             <img src="${img(m.sighting_photo)}" alt="Sighting">
-            <span class="enlarge-hint">🔍 Enlarge</span>
+            <span class="enlarge-hint">${esc(t("enlargeHint"))}</span>
           </div>
           <div class="facts" style="margin-top:8px"><strong>${esc(m.sighting_code || "#"+m.sighting_id)}</strong><br>
             ${esc(m.sighting_location)}<br>${esc(m.description||"")}<br>${esc(m.seen_at)}</div>
         </div></div>
-        ${m.status==="pending" ? `<div class="actions"><button class="btn ok small" data-a="verify" data-id="${m.id}">✓ Verify &amp; notify family</button>
-          <button class="btn bad small" data-a="reject" data-id="${m.id}">✕ Not the same person</button>
-          <a class="btn ghost small" href="#/admin/report/${m.id}">View full report</a></div>`
-          : `<p class="facts" style="text-align:center">Reviewed by ${esc(m.reviewed_by)} on ${esc(m.reviewed_at)} · <a href="#/admin/report/${m.id}">View full report</a></p>`}
+        ${m.status==="pending" ? `<div class="actions"><button class="btn ok small" data-a="verify" data-id="${m.id}">${esc(t("verifyNotifyBtn"))}</button>
+          <button class="btn bad small" data-a="reject" data-id="${m.id}">${esc(t("rejectBtn"))}</button>
+          <a class="btn ghost small" href="#/admin/report/${m.id}">${esc(t("viewReportBtn"))}</a></div>`
+          : `<p class="facts" style="text-align:center">Reviewed by ${esc(m.reviewed_by)} on ${esc(m.reviewed_at)} · <a href="#/admin/report/${m.id}">${esc(t("viewReportBtn"))}</a></p>`}
       </div>`;}).join("");
     const rowMap = Object.fromEntries(rows.map(r => [String(r.id), r]));
     list.querySelectorAll("[data-a]").forEach(b => b.onclick = async () => {
       const m = rowMap[b.dataset.id];
       if (b.dataset.a === "verify") {
-        const contactName = (m && m.contact_name) ? m.contact_name : "Family";
-        const personName = (m && m.name) ? m.name : "the missing person";
-        const caseCode = (m && (m.case_code || "#" + m.case_id)) || "Case";
-        const loc = (m && (m.sighting_location || m.last_seen_location)) || "the reported area";
-        const defaultMsg = `Dear ${contactName}, MPIS Update: A possible sighting of ${personName} (${caseCode}) has been verified near ${loc}. An officer will contact you shortly. Track case: https://missing-report.onrender.com/#/track`;
+        const templates = buildAlertTemplates({
+          contactName: m && m.contact_name,
+          personName: m && m.name,
+          caseCode: (m && (m.case_code || "#" + m.case_id)) || "Case",
+          loc: m && (m.sighting_location || m.last_seen_location),
+        });
         openAlertModal({
-          title: "Verify Match & Personalize Family Alert",
-          submitLabel: "✓ Verify & Send Alert",
-          contactName,
+          title: t("modalVerifyTitle"),
+          submitLabel: t("modalVerifyBtn"),
+          contactName: (m && m.contact_name) || "Family",
           phone: m && m.contact_phone,
           email: m && m.contact_email,
-          defaultMessage: defaultMsg,
+          preferredLang: (m && m.preferred_language) || "en",
+          templates,
           onSend: async (msg) => {
             const res = await postJSON(`/admin/matches/${b.dataset.id}/verify`, { message: msg });
             const summary = (res.results || []).map(r => `${r.channel}: ${r.status}`).join(" · ");
@@ -429,19 +764,19 @@ async function matchesPane(p){
 }
 
 async function casesPane(p){
-  p.innerHTML = `<div class="toolbar"><input id="q" placeholder="Search name, place or ID"><select id="st"><option value="">All statuses</option>
+  p.innerHTML = `<div class="toolbar"><input id="q" placeholder="${esc(t("searchCasesPh"))}"><select id="st"><option value="">${esc(t("allStatuses"))}</option>
     ${["Active","Under Investigation","Probable Match Found","Verified","Closed"].map(s=>`<option>${s}</option>`).join("")}</select></div>
     <div class="tablewrap" id="tb"></div>`;
   const load = async () => {
     const rows = await api(`/admin/cases?q=${encodeURIComponent(q.value)}&status=${encodeURIComponent(st.value)}`);
-    document.getElementById("tb").innerHTML = rows.length ? `<table><tr><th></th><th>Case ID</th><th>Name</th><th>Age</th><th>Last seen</th><th>Status</th><th>Registered</th></tr>
+    document.getElementById("tb").innerHTML = rows.length ? `<table><tr><th></th><th>Case ID</th><th>Name</th><th>Age</th><th>Last seen</th><th>Lang</th><th>Status</th><th>Registered</th></tr>
       ${rows.map(c => `<tr style="cursor:pointer" data-id="${c.id}"><td onclick="event.stopPropagation()"><img src="${img(c.photo)}" alt="" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}"></td><td><strong>${esc(c.code || "#"+c.id)}</strong></td><td>${esc(c.name)}</td><td>${c.age ?? "-"}</td>
-        <td>${esc(c.last_seen_location||"-")}</td><td><span class="pill ${esc(c.status)}">${esc(c.status)}</span></td><td>${esc(c.created_at)}</td></tr>`).join("")}</table>`
+        <td>${esc(c.last_seen_location||"-")}</td><td><span class="pill">${(c.preferred_language||"en").toUpperCase()}</span></td><td><span class="pill ${esc(c.status)}">${esc(c.status)}</span></td><td>${esc(c.created_at)}</td></tr>`).join("")}</table>`
       : `<div class="empty">No cases found.</div>`;
     document.querySelectorAll("tr[data-id]").forEach(r => r.onclick = (e) => { if (!e.target.closest("img")) caseModal(r.dataset.id); });
   };
   const q = document.getElementById("q"), st = document.getElementById("st");
-  let t; q.oninput = () => { clearTimeout(t); t = setTimeout(load, 300); }; st.onchange = load; load();
+  let timer; q.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 300); }; st.onchange = load; load();
 }
 
 async function caseModal(id){
@@ -449,7 +784,7 @@ async function caseModal(id){
   const m = document.createElement("div"); m.className = "modal";
   m.innerHTML = `<div class="box"><div style="display:flex;gap:16px"><div class="img-wrap" style="width:140px;flex-shrink:0" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}"><img class="thumb" src="${img(c.photo)}" alt=""><span class="enlarge-hint">🔍</span></div>
     <div><h3>${esc(c.code || "#"+c.id)} · ${esc(c.name)}</h3><div class="facts">${c.age ?? "?"} yrs · ${esc(c.gender||"-")}<br>Missing since: ${esc(c.date_missing||"-")}<br>
-    Last seen: ${esc(c.last_seen_location||"-")}<br>Marks: ${esc(c.marks||"-")}<br>Contact: ${esc(c.contact_name||"")} ${esc(c.contact_phone||"")} ${esc(c.contact_email||"")}</div></div></div>
+    Last seen: ${esc(c.last_seen_location||"-")}<br>Marks: ${esc(c.marks||"-")}<br>Alert Lang: <strong>${(c.preferred_language||"en") === "hi" ? "हिंदी (Hindi)" : "English"}</strong><br>Contact: ${esc(c.contact_name||"")} ${esc(c.contact_phone||"")} ${esc(c.contact_email||"")}</div></div></div>
     <label style="margin-top:14px">Status<select id="ns">${["Active","Under Investigation","Probable Match Found","Verified","Closed"].map(s=>`<option ${s===c.status?"selected":""}>${s}</option>`).join("")}</select></label>
     <h3 style="margin-top:16px">History</h3><ul class="timeline">${history.map(h=>`<li>${esc(h.event)}<small>${esc(h.actor)} · ${esc(h.created_at)}</small></li>`).join("")}</ul>
     <div class="actions"><button class="btn small" id="sv">Save status</button><button class="btn ghost small" id="cl">Close</button></div></div>`;
@@ -469,6 +804,7 @@ async function sightingsPane(p){
     <td>${esc(s.reporter_name||"-")}<br><small>${esc(s.reporter_contact||"")}</small></td><td>${esc(s.created_at)}</td></tr>`).join("")}</table></div>`
     : `<div class="empty">No sightings yet.</div>`;
 }
+
 async function alertsPane(p){
   const [pendingMatches, notifications] = await Promise.all([
     api("/admin/matches?status=pending"),
@@ -478,58 +814,59 @@ async function alertsPane(p){
     ? `<div class="tablewrap" style="margin-bottom:24px"><table><tr><th>Detected</th><th>Case</th><th>Sighting</th><th>Confidence</th><th>Action</th></tr>
         ${pendingMatches.map(m=>`<tr><td>${esc(m.created_at)}</td><td><strong>${esc(m.case_code || "#"+m.case_id)} ${esc(m.name)}</strong><br><small>${esc(m.last_seen_location||"-")}</small></td>
         <td><strong>${esc(m.sighting_code || "#"+m.sighting_id)}</strong> ${esc(m.sighting_location)}</td><td><span class="pill pending">${m.score}% match</span></td>
-        <td><a class="btn small" href="#/admin/report/${m.id}">View full report</a></td></tr>`).join("")}</table></div>`
-    : `<div class="empty" style="padding:18px 0">No pending probable-match alerts.</div>`;
+        <td><a class="btn small" href="#/admin/report/${m.id}">${esc(t("viewReportBtn"))}</a></td></tr>`).join("")}</table></div>`
+    : `<div class="empty" style="padding:18px 0">${esc(t("noPendingAlerts"))}</div>`;
   const notifHtml = notifications.length
     ? `<div class="tablewrap"><table><tr><th>Time</th><th>Channel</th><th>To</th><th>Status</th><th>Match</th><th>Message</th><th>Report</th></tr>
         ${notifications.map(n=>`<tr><td>${esc(n.created_at)}</td><td>${esc(n.channel)}</td><td>${esc(n.recipient)}</td>
         <td><span class="pill ${n.status==="sent"?"Verified":n.status==="failed"?"rejected":"pending"}">${esc(n.status || "logged")}</span>${n.error ? `<br><small>${esc(n.error)}</small>` : ""}</td>
         <td>${n.match_id ? `<strong>${esc(n.case_code || "#"+(n.case_id??"?"))}</strong> ${esc(n.case_name||"")} ↔ <strong>${esc(n.sighting_code || "#"+(n.sighting_id??"?"))}</strong><br><small>${n.score ?? "-"}% · <span class="pill ${esc(n.match_status||"")}">${esc(n.match_status||"-")}</span></small>` : "-"}</td>
         <td>${esc(n.message)}</td>
-        <td>${n.match_id ? `<a class="btn small" href="#/admin/report/${n.match_id}">View full report</a>` : "-"}</td></tr>`).join("")}</table></div>`
-    : `<div class="empty" style="padding:18px 0">No family alerts sent yet.</div>`;
-  p.innerHTML = `<h3 style="margin-bottom:10px">Admin Match Alerts</h3>${matchHtml}<h3 style="margin-bottom:10px">Family Notifications Sent</h3>${notifHtml}`;
+        <td>${n.match_id ? `<a class="btn small" href="#/admin/report/${n.match_id}">${esc(t("viewReportBtn"))}</a>` : "-"}</td></tr>`).join("")}</table></div>`
+    : `<div class="empty" style="padding:18px 0">${esc(t("noAlertsYet"))}</div>`;
+  p.innerHTML = `<h3 style="margin-bottom:10px">${esc(t("adminMatchAlerts"))}</h3>${matchHtml}<h3 style="margin-bottom:10px">${esc(t("familyNotifsSent"))}</h3>${notifHtml}`;
 }
 
 async function reportDetailPage(matchId){
   const me = await api("/me");
   if (!me.user) return loginView();
-  $app.innerHTML = `<div class="wrap"><div class="empty">Loading full report…</div></div>`;
+  $app.innerHTML = `<div class="wrap"><div class="empty">${esc(t("loadingReport"))}</div></div>`;
   try{
     const {match:m, case:c, sighting:s, history, notifications} = await api("/admin/matches/" + matchId);
     const lvl = m.score >= 75 ? "hi" : m.score >= 50 ? "mid" : "lo";
+    const prefLang = (c && c.preferred_language === "hi") ? "hi" : "en";
     $app.innerHTML = `<div class="wrap">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:18px">
         <div>
-          <a class="btn ghost small" href="#/admin" id="back-alerts">← Back to Alerts</a>
+          <a class="btn ghost small" href="#/admin" id="back-alerts">${esc(t("backToAlerts"))}</a>
         </div>
-        <div>Signed in as <strong>${esc(me.user)}</strong></div>
+        <div>${esc(t("signedInAs"))} <strong>${esc(me.user)}</strong></div>
       </div>
 
       <div class="card" style="margin-bottom:20px">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px">
           <div>
             <h1>Match Report #${m.id}</h1>
-            <div class="facts">Detected: ${esc(m.created_at)} · Cosine distance: ${Number(m.distance).toFixed(4)}
+            <div class="facts">Detected: ${esc(m.created_at)} · Cosine distance: ${Number(m.distance).toFixed(4)} · Alert Language: <strong>${prefLang === "hi" ? "हिंदी (Hindi)" : "English"}</strong>
               ${m.reviewed_by ? `<br>Last reviewed by <strong>${esc(m.reviewed_by)}</strong> on ${esc(m.reviewed_at)}` : ""}
             </div>
           </div>
           <div class="score ${lvl}"><b>${m.score}%</b>match<br><span class="pill ${esc(m.status)}">${esc(m.status)}</span></div>
         </div>
         <div class="actions" style="justify-content:flex-start;margin-top:16px">
-          ${m.status !== "verified" ? `<button class="btn ok small" data-act="verify">✓ Verify &amp; notify family</button>` : `<button class="btn small" data-act="notify">↻ Send personalized WhatsApp / Email alert</button>`}
-          ${m.status !== "rejected" ? `<button class="btn bad small" data-act="reject">✕ Mark as not the same person</button>` : ""}
-          ${m.status !== "pending" ? `<button class="btn ghost small" data-act="reopen">↺ Reopen for review</button>` : ""}
+          ${m.status !== "verified" ? `<button class="btn ok small" data-act="verify">${esc(t("verifyNotifyBtn"))}</button>` : `<button class="btn small" data-act="notify">${esc(t("sendCustomAlertBtn"))}</button>`}
+          ${m.status !== "rejected" ? `<button class="btn bad small" data-act="reject">${esc(t("markNotSameBtn"))}</button>` : ""}
+          ${m.status !== "pending" ? `<button class="btn ghost small" data-act="reopen">${esc(t("reopenBtn"))}</button>` : ""}
         </div>
       </div>
 
       <div class="row" style="margin-bottom:20px">
         <div class="card">
-          <h2>Missing Person Report</h2>
+          <h2>${esc(t("missingReportHeading"))}</h2>
           ${c ? `
             <div class="img-wrap" style="margin-bottom:14px" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}">
               <img class="thumb" style="max-height:340px" src="${img(c.photo)}" alt="Missing person">
-              <span class="enlarge-hint">🔍 Click to enlarge</span>
+              <span class="enlarge-hint">${esc(t("clickEnlarge"))}</span>
             </div>
             <div class="facts">
               <strong>${esc(c.code || "#"+c.id)}: ${esc(c.name)}</strong> <span class="pill ${esc(c.status)}">${esc(c.status)}</span><br><br>
@@ -537,6 +874,7 @@ async function reportDetailPage(matchId){
               <strong>Date missing:</strong> ${esc(c.date_missing || "-")}<br>
               <strong>Last seen location:</strong> ${esc(c.last_seen_location || "-")}<br>
               <strong>Identifying marks:</strong> ${esc(c.marks || "-")}<br>
+              <strong>Alert Language:</strong> ${prefLang === "hi" ? "हिंदी (Hindi)" : "English"}<br>
               <strong>Contact person:</strong> ${esc(c.contact_name || "-")}<br>
               <strong>Phone:</strong> ${esc(c.contact_phone || "-")}<br>
               <strong>Email:</strong> ${esc(c.contact_email || "-")}<br>
@@ -547,11 +885,11 @@ async function reportDetailPage(matchId){
         </div>
 
         <div class="card">
-          <h2>Sighting Report</h2>
+          <h2>${esc(t("sightingReportHeading"))}</h2>
           ${s ? `
             <div class="img-wrap" style="margin-bottom:14px" data-zoom="${img(s.photo)}" data-cap="${esc(s.code || "#"+s.id)} · ${esc(s.location)}">
               <img class="thumb" style="max-height:340px" src="${img(s.photo)}" alt="Sighting">
-              <span class="enlarge-hint">🔍 Click to enlarge</span>
+              <span class="enlarge-hint">${esc(t("clickEnlarge"))}</span>
             </div>
             <div class="facts">
               <strong>${esc(s.code || "#"+s.id)}</strong><br><br>
@@ -567,15 +905,15 @@ async function reportDetailPage(matchId){
 
       <div class="row">
         <div class="card">
-          <h3>Case Timeline</h3>
+          <h3>${esc(t("timelineHeading"))}</h3>
           ${history.length ? `<ul class="timeline">${history.map(h=>`<li>${esc(h.event)}<small>${esc(h.actor)} · ${esc(h.created_at)}</small></li>`).join("")}</ul>`
             : `<div class="empty">No history events.</div>`}
         </div>
         <div class="card">
-          <h3>Alerts Sent for This Match</h3>
+          <h3>${esc(t("alertsForMatchHeading"))}</h3>
           ${notifications.length ? `<div class="tablewrap"><table><tr><th>Time</th><th>Channel</th><th>To</th><th>Status</th><th>Message</th></tr>
             ${notifications.map(n=>`<tr><td>${esc(n.created_at)}</td><td>${esc(n.channel)}</td><td>${esc(n.recipient)}</td><td><span class="pill ${n.status==="sent"?"Verified":n.status==="failed"?"rejected":"pending"}">${esc(n.status || "logged")}</span></td><td>${esc(n.message)}</td></tr>`).join("")}
-            </table></div>` : `<div class="empty">No family alerts sent for this match yet.</div>`}
+            </table></div>` : `<div class="empty">${esc(t("noAlertsYet"))}</div>`}
         </div>
       </div>
     </div>`;
@@ -584,18 +922,20 @@ async function reportDetailPage(matchId){
     $app.querySelectorAll("[data-act]").forEach(btn => btn.onclick = async () => {
       const act = btn.dataset.act;
       if (act === "verify" || act === "notify") {
-        const contactName = (c && c.contact_name) ? c.contact_name : "Family";
-        const personName = (c && c.name) ? c.name : "the missing person";
-        const caseCode = (c && (c.code || "#" + c.id)) || "Case";
-        const loc = (s && s.location) || (c && c.last_seen_location) || "the reported area";
-        const defaultMsg = `Dear ${contactName}, MPIS Update: A possible sighting of ${personName} (${caseCode}) has been verified near ${loc}. An officer will contact you shortly. Track case: https://missing-report.onrender.com/#/track`;
+        const templates = buildAlertTemplates({
+          contactName: c && c.contact_name,
+          personName: c && c.name,
+          caseCode: (c && (c.code || "#" + c.id)) || "Case",
+          loc: (s && s.location) || (c && c.last_seen_location),
+        });
         openAlertModal({
-          title: act === "verify" ? "Verify Match & Personalize Family Alert" : "Personalize WhatsApp / Email Alert",
-          submitLabel: act === "verify" ? "✓ Verify & Send Alert" : "↻ Send Alert Now",
-          contactName,
+          title: act === "verify" ? t("modalVerifyTitle") : t("modalResendTitle"),
+          submitLabel: act === "verify" ? t("modalVerifyBtn") : t("modalSendNowBtn"),
+          contactName: (c && c.contact_name) || "Family",
           phone: c && c.contact_phone,
           email: c && c.contact_email,
-          defaultMessage: defaultMsg,
+          preferredLang: prefLang,
+          templates,
           onSend: async (msg) => {
             const res = await postJSON(`/admin/matches/${matchId}/${act}`, { message: msg });
             const summary = (res.results || []).map(r => `${r.channel}: ${r.status}`).join(" · ");
@@ -605,7 +945,7 @@ async function reportDetailPage(matchId){
         });
         return;
       }
-      if (act === "reject" && !confirm("Mark this match as NOT the same person?")) return;
+      if (act === "reject" && !confirm(t("confirmReject"))) return;
       btn.disabled = true;
       try{
         await postJSON(`/admin/matches/${matchId}/${act}`, {});
@@ -615,7 +955,7 @@ async function reportDetailPage(matchId){
     });
   }catch(ex){
     if (ex.status === 401) return loginView();
-    $app.innerHTML = `<div class="wrap"><div class="card"><div class="error">${esc(ex.message)}</div><a class="btn ghost small" href="#/admin">Back to Dashboard</a></div></div>`;
+    $app.innerHTML = `<div class="wrap"><div class="card"><div class="error">${esc(ex.message)}</div><a class="btn ghost small" href="#/admin">${esc(t("backToDash"))}</a></div></div>`;
   }
 }
 

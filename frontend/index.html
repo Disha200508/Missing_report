@@ -11,20 +11,26 @@
 <body>
   <header class="nav">
     <a href="#/" class="brand"><span class="dot"></span>MPIS</a>
-    <button class="burger" id="burger" aria-label="Menu">☰</button>
     <nav id="menu">
-      <a href="#/register">Report missing</a>
-      <a href="#/report">Report a sighting</a>
-      <a href="#/track">Track a case</a>
-      <a href="#/admin" class="staff">Admin login</a>
+      <a href="#/register" data-i18n="navRegister">Report missing</a>
+      <a href="#/report" data-i18n="navReport">Report a sighting</a>
+      <a href="#/track" data-i18n="navTrack">Track a case</a>
+      <a href="#/admin" class="staff" data-i18n="navAdmin">Admin login</a>
     </nav>
+    <div style="display:flex;align-items:center;gap:8px">
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" data-lang="en">EN</button>
+        <button type="button" data-lang="hi">हिंदी</button>
+      </div>
+      <button class="burger" id="burger" aria-label="Menu">☰</button>
+    </div>
   </header>
 
   <main id="app"></main>
 
   <footer>
-    <p><strong>Code4Cause</strong> · Govt. Women's Institute of Technology · Major Project 2026</p>
-    <p class="small">AI suggestions are only leads. Every match is reviewed by a trained person before anyone is contacted.</p>
+    <p><strong>Code4Cause</strong> · <span data-i18n="footerOrg">Govt. Women's Institute of Technology · Major Project 2026</span></p>
+    <p class="small" data-i18n="footerNote">AI suggestions are only leads. Every match is reviewed by a trained person before anyone is contacted.</p>
   </footer>
 
   <div id="toast" class="toast" role="status"></div>

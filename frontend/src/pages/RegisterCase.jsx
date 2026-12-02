@@ -67,7 +67,15 @@ export default function RegisterCase() {
           <label>Your name<input name="contact_name" /></label>
           <label>Phone *<input name="contact_phone" placeholder="+91 98765 43210" /></label>
         </div>
-        <label>Email<input name="contact_email" type="email" /></label>
+        <div className="row">
+          <label>Email<input name="contact_email" type="email" /></label>
+          <label>Preferred WhatsApp / Email Alert Language
+            <select name="preferred_language" defaultValue="en">
+              <option value="en">English</option>
+              <option value="hi">हिंदी (Hindi)</option>
+            </select>
+          </label>
+        </div>
       </FormShell>
     </div>
   );

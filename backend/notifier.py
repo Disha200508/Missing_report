@@ -58,13 +58,14 @@ def send_sms_via_fast2sms(phone: str, body: str) -> tuple[str, str | None] | Non
         return "failed", "Invalid 10-digit Indian phone number for Fast2SMS."
     try:
         import requests
+        is_unicode = any(ord(ch) > 127 for ch in body)
         r = requests.get(
             "https://www.fast2sms.com/dev/bulkV2",
             headers={"authorization": api_key},
             params={
                 "route": "q",
                 "message": body[:150],
-                "language": "english",
+                "language": "unicode" if is_unicode else "english",
                 "flash": "0",
                 "numbers": digits,
             },

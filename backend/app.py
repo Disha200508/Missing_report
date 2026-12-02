@@ -117,6 +117,10 @@ def admin_required(f):
 def clean(v, n=300):
     return (v or "").strip()[:n]
 
+def normalize_lang(v):
+    s = (v or "").strip().lower()
+    return "hi" if s.startswith("hi") else "en"
+
 def save_photo(file_storage, subdir="missing_persons"):
     """Validate + re-encode as JPEG (also strips EXIF/GPS metadata) into the category folder. Returns relative path."""
     if not file_storage or not file_storage.filename:
@@ -169,7 +173,7 @@ def save_record_json(kind, record_id, payload):
         clean_payload = clean_doc(payload)
         file_stem = clean_payload.get("code") or f"{prefix}_{record_id}"
         with open(os.path.join(target_dir, f"{file_stem}.json"), "w", encoding="utf-8") as f:
-            json.dump(clean_payload, f, indent=2)
+            json.dump(clean_payload, f, indent=2, ensure_ascii=False)
     except Exception as e:
         print(f"[warn] Failed to write record JSON file: {e}")
 
@@ -206,7 +210,13 @@ def notify(match_id, case_doc, message, subject=None):
     """Send WhatsApp / SMS and Email alerts and record delivery status in MongoDB."""
     d = db()
     c_code = case_doc.get("code") or f"#{case_doc['id']}"
-    mail_subject = subject or f"MPIS Alert: Verified match for case {c_code} ({case_doc.get('name', '')})"
+    pref_lang = normalize_lang(case_doc.get("preferred_language"))
+    if subject:
+        mail_subject = subject
+    elif pref_lang == "hi":
+        mail_subject = f"MPIS सूचना: केस {c_code} ({case_doc.get('name', '')}) के संभावित मिलान की पुष्टि"
+    else:
+        mail_subject = f"MPIS Alert: Verified match for case {c_code} ({case_doc.get('name', '')})"
     targets = []
     phone = case_doc.get("contact_phone")
     if phone:
@@ -232,6 +242,7 @@ def notify(match_id, case_doc, message, subject=None):
             "channel": channel,
             "recipient": recipient,
             "message": message,
+            "language": pref_lang,
             "status": status,
             "error": error,
             "created_at": now(),
@@ -340,11 +351,12 @@ def health():
 
 @app.route("/api/whatsapp-reply", methods=["GET", "POST"])
 def whatsapp_webhook():
-    """Twilio incoming WhatsApp webhook to return custom auto-reply."""
+    """Twilio incoming WhatsApp webhook to return bilingual auto-reply."""
     reply_msg = (
-        "Thank you for contacting the Missing Person Identification System (MPIS). "
-        "To report a missing person or submit a sighting report, visit: https://missing-report.onrender.com. "
-        "For urgent emergency help, please call 112."
+        "Thank you for contacting MPIS (Missing Person Identification System).\n"
+        "Report or track a case: https://missing-report.onrender.com\n\n"
+        "MPIS से संपर्क करने के लिए धन्यवाद। लापता व्यक्ति की रिपोर्ट या केस ट्रैक करने के लिए ऊपर दिए गए लिंक पर जाएँ। "
+        "आपातकालीन सहायता के लिए 112 पर कॉल करें।"
     )
     twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
@@ -366,6 +378,7 @@ def register_case():
             return err("Age must be a number between 0 and 120")
     phone = clean(f.get("contact_phone"), 20)
     email = clean(f.get("contact_email"), 120)
+    pref_lang = normalize_lang(f.get("preferred_language"))
     if not phone and not email:
         return err("Please give a phone number or email so we can contact you if a match is verified")
     if phone and not re.fullmatch(r"[+\d][\d\s\-]{6,18}", phone): return err("Phone number looks invalid")
@@ -392,6 +405,7 @@ def register_case():
         "contact_name": clean(f.get("contact_name"), 100),
         "contact_phone": phone,
         "contact_email": email,
+        "preferred_language": pref_lang,
         "photo": photo,
         "photo_bytes": photo_bytes,
         "embedding": to_vec(emb),
@@ -400,7 +414,7 @@ def register_case():
         "updated_at": ts,
     }
     d.missing_persons.insert_one(doc)
-    log(case_id, f"Case {case_code} registered")
+    log(case_id, f"Case {case_code} registered (alert language: {pref_lang.upper()})")
     try:
         create_matches(case_id=case_id)
     except Exception as e:
@@ -409,13 +423,18 @@ def register_case():
     if latest:
         save_record_json("case", case_id, latest)
     # Privacy: public users are NOT told whether a match exists - only authorised staff review matches.
-    return jsonify({"case_id": case_code, "numeric_id": case_id,
-                    "message": "Case registered. Keep your Case ID to track its status."}), 201
+    ok_msg = (
+        "केस दर्ज हो गया है। स्थिति ट्रैक करने के लिए अपनी केस आईडी सहेजें।"
+        if pref_lang == "hi"
+        else "Case registered. Keep your Case ID to track its status."
+    )
+    return jsonify({"case_id": case_code, "numeric_id": case_id, "preferred_language": pref_lang, "message": ok_msg}), 201
 
 @app.post("/api/sightings")
 def report_sighting():
     f = request.form
     location = clean(f.get("location"))
+    report_lang = normalize_lang(f.get("report_language"))
     if not location: return err("Please tell us where the person was seen")
     try:
         photo = save_photo(request.files.get("photo"), "sightings")
@@ -434,6 +453,7 @@ def report_sighting():
         "description": clean(f.get("description"), 800),
         "reporter_name": clean(f.get("reporter_name"), 100),
         "reporter_contact": clean(f.get("reporter_contact"), 120),
+        "report_language": report_lang,
         "photo": photo,
         "photo_bytes": photo_bytes,
         "embedding": to_vec(emb),
@@ -449,8 +469,13 @@ def report_sighting():
         crow = d.missing_persons.find_one({"id": m["case_id"]})
         if crow:
             save_record_json("case", m["case_id"], crow)
+    ok_msg = (
+        "धन्यवाद। आपकी रिपोर्ट सबमिट हो गई है और एडमिन द्वारा इसकी समीक्षा की जाएगी।"
+        if report_lang == "hi"
+        else "Thank you. Your report was submitted and will be reviewed by an administrator."
+    )
     return jsonify({"sighting_id": sighting_code, "numeric_id": sighting_id,
-                    "message": "Thank you. Your report was submitted and will be reviewed by an administrator."}), 201
+                    "report_language": report_lang, "message": ok_msg}), 201
 
 @app.get("/api/cases/<case_ref>/status")
 def case_status(case_ref):
@@ -582,6 +607,7 @@ def admin_matches():
             "case_id": c["id"], "case_code": c.get("code") or f"#{c['id']}", "name": c["name"], "age": c.get("age"), "gender": c.get("gender"),
             "last_seen_location": c.get("last_seen_location"), "case_photo": c["photo"],
             "contact_name": c.get("contact_name"), "contact_phone": c.get("contact_phone"), "contact_email": c.get("contact_email"),
+            "preferred_language": normalize_lang(c.get("preferred_language")),
             "sighting_id": s["id"], "sighting_code": s.get("code") or f"#{s['id']}", "sighting_location": s["location"], "description": s.get("description"),
             "seen_at": s["created_at"], "sighting_photo": s["photo"],
         })
@@ -604,6 +630,16 @@ def make_alert_message(case, sighting=None, custom_msg=None):
     if custom_msg and str(custom_msg).strip():
         return clean(str(custom_msg), 800)
     c_code = case.get("code") or f"#{case['id']}"
+    lang = normalize_lang(case.get("preferred_language"))
+    if lang == "hi":
+        contact = case.get("contact_name") or "परिवार"
+        loc = (sighting or {}).get("location") or case.get("last_seen_location") or "रिपोर्ट किया गया क्षेत्र"
+        name = case.get("name") or "लापता व्यक्ति"
+        return (
+            f"नमस्ते {contact}, MPIS सूचना: {name} ({c_code}) के संभावित देखे जाने की पुष्टि "
+            f"{loc} के पास हुई है। हमारे अधिकारी शीघ्र आपसे संपर्क करेंगे। "
+            f"केस ट्रैक करें: https://missing-report.onrender.com/#/track"
+        )
     contact = case.get("contact_name") or "Family"
     loc = (sighting or {}).get("location") or case.get("last_seen_location") or "the reported area"
     name = case.get("name") or "the missing person"
