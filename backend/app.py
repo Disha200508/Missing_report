@@ -34,7 +34,7 @@ from notifier import (
     is_twilio_whatsapp_configured,
     is_fast2sms_configured,
 )
-from pdf_export import build_match_report_pdf, haversine_km
+from pdf_export import build_match_report_pdf, build_records_table_pdf, haversine_km
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(HERE, "uploads")
@@ -1014,6 +1014,103 @@ def resend_match_alert(mid):
 def admin_sightings():
     rows = db().sightings.find({}, {"_id": 0, "embedding": 0, "photo_bytes": 0}).sort("id", -1).limit(200)
     return jsonify(list(rows))
+
+CASE_EXPORT_FIELDS = [
+    ("code", "Case ID"),
+    ("name", "Name"),
+    ("age", "Age"),
+    ("gender", "Gender"),
+    ("date_missing", "Date Missing"),
+    ("last_seen_location", "Last Seen Location"),
+    ("latitude", "Latitude"),
+    ("longitude", "Longitude"),
+    ("marks", "Identifying Marks"),
+    ("contact_name", "Contact Name"),
+    ("contact_phone", "Contact Phone"),
+    ("contact_email", "Contact Email"),
+    ("preferred_language", "Alert Language"),
+    ("status", "Status"),
+    ("created_at", "Registered At"),
+    ("updated_at", "Updated At"),
+]
+
+SIGHTING_EXPORT_FIELDS = [
+    ("code", "Sighting ID"),
+    ("location", "Location"),
+    ("latitude", "Latitude"),
+    ("longitude", "Longitude"),
+    ("description", "Description"),
+    ("reporter_name", "Reporter Name"),
+    ("reporter_contact", "Reporter Contact"),
+    ("report_language", "Report Language"),
+    ("created_at", "Reported At"),
+]
+
+def _format_export_bytes(kind: str, cols: list[tuple[str, str]], rows: list[dict], fmt: str, ts: str) -> tuple[bytes, str, str]:
+    import csv, io
+    stem = "MPIS_Cases_Export" if kind == "cases" else "MPIS_Sightings_Export"
+    if fmt == "csv":
+        sio = io.StringIO()
+        writer = csv.writer(sio)
+        writer.writerow([label for _, label in cols])
+        for r in rows:
+            writer.writerow([r.get(k, "") if r.get(k) is not None else "" for k, _ in cols])
+        return sio.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8", f"{stem}.csv"
+    if fmt == "json":
+        filtered = [{k: r.get(k) for k, _ in cols} for r in rows]
+        return json.dumps(filtered, indent=2, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", f"{stem}.json"
+    title = "MPIS Missing Person Cases Export" if kind == "cases" else "MPIS Sightings Export"
+    pdf_bytes = build_records_table_pdf(title, cols, rows, ts)
+    return pdf_bytes, "application/pdf", f"{stem}.pdf"
+
+@app.post("/api/admin/export/<kind>")
+@admin_required
+def admin_export(kind):
+    """Export selected (or all) Cases or Sightings in chosen fields and formats (CSV, PDF, JSON, or multi-format ZIP)."""
+    if kind not in ("cases", "sightings"):
+        return err("Invalid export kind", 400)
+    payload = request.get_json(silent=True) or {}
+    req_ids = payload.get("ids")
+    req_fields = payload.get("fields")
+    req_formats = payload.get("formats") or ([payload.get("format")] if payload.get("format") else ["csv"])
+
+    field_catalog = CASE_EXPORT_FIELDS if kind == "cases" else SIGHTING_EXPORT_FIELDS
+    valid_map = dict(field_catalog)
+    if req_fields and isinstance(req_fields, list):
+        cols = [(f, valid_map[f]) for f in req_fields if f in valid_map]
+    else:
+        cols = list(field_catalog)
+    if not cols:
+        cols = list(field_catalog)
+
+    allowed_fmts = [f for f in req_formats if f in ("csv", "pdf", "json")]
+    formats = list(dict.fromkeys(allowed_fmts)) or ["csv"]
+
+    d = db()
+    coll = d.missing_persons if kind == "cases" else d.sightings
+    flt = {}
+    if isinstance(req_ids, list) and req_ids:
+        clean_ids = [int(x) for x in req_ids if str(x).isdigit()]
+        if clean_ids:
+            flt["id"] = {"$in": clean_ids}
+    rows = list(coll.find(flt, {"_id": 0, "embedding": 0, "photo_bytes": 0, "poster_token": 0}).sort("id", -1).limit(1000))
+    for r in rows:
+        if not r.get("code"):
+            r["code"] = f"#{r['id']}"
+
+    ts = now()
+    if len(formats) == 1:
+        data, mime, fname = _format_export_bytes(kind, cols, rows, formats[0], ts)
+        return Response(data, mimetype=mime, headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+    import io, zipfile
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fmt in formats:
+            data, _, fname = _format_export_bytes(kind, cols, rows, fmt, ts)
+            zf.writestr(fname, data)
+    stem = "MPIS_Cases_Export" if kind == "cases" else "MPIS_Sightings_Export"
+    return Response(zbuf.getvalue(), mimetype="application/zip", headers={"Content-Disposition": f'attachment; filename="{stem}.zip"'})
 
 @app.get("/api/admin/notifications")
 @admin_required

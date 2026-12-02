@@ -299,3 +299,81 @@ def build_match_report_pdf(
     buf = io.BytesIO()
     pages[0].save(buf, format="PDF", resolution=150.0, save_all=True, append_images=pages[1:])
     return buf.getvalue()
+
+
+def build_records_table_pdf(
+    title: str,
+    columns: list[tuple[str, str]],
+    rows: list[dict],
+    generated_at: str,
+) -> bytes:
+    """Render selected Cases or Sightings rows & columns into a clean Landscape A4 PDF table."""
+    L_W, L_H = PAGE_H, PAGE_W  # 1754 x 1240 landscape
+    m_x, m_y = 56, 56
+    usable_w = L_W - 2 * m_x
+
+    f_title = _find_font(28, bold=True)
+    f_hdr = _find_font(15, bold=True)
+    f_cell = _find_font(14, bold=False)
+    f_small = _find_font(13, bold=False)
+
+    cols = columns or [("code", "ID")]
+    col_w = max(80, usable_w // len(cols))
+
+    pages: list[Image.Image] = []
+
+    def new_land_page():
+        pg = Image.new("RGB", (L_W, L_H), (255, 255, 255))
+        dr = ImageDraw.Draw(pg)
+        dr.rectangle([(0, 0), (L_W, 92)], fill=NAVY)
+        dr.text((m_x, 26), title, fill=(255, 255, 255), font=f_title)
+        dr.text((L_W - m_x - 360, 34), f"Records: {len(rows)}  |  {generated_at} IST", fill=(215, 228, 245), font=f_small)
+        return pg, dr
+
+    def draw_table_header(dr: ImageDraw.ImageDraw, y_pos: int) -> int:
+        dr.rectangle([(m_x, y_pos), (m_x + col_w * len(cols), y_pos + 38)], fill=BG_SOFT, outline=LINE, width=1)
+        for idx, (_, label) in enumerate(cols):
+            cx = m_x + idx * col_w + 8
+            short_lbl = label[:22] + ("…" if len(label) > 22 else "")
+            dr.text((cx, y_pos + 10), short_lbl, fill=INK, font=f_hdr)
+        return y_pos + 38
+
+    def finish_page(pg: Image.Image, dr: ImageDraw.ImageDraw, pnum: int):
+        dr.line([(m_x, L_H - 54), (L_W - m_x, L_H - 54)], fill=LINE, width=1)
+        dr.text((m_x, L_H - 40), "MPIS · Code4Cause · Exported Records", fill=MUTED, font=f_small)
+        dr.text((L_W - m_x - 75, L_H - 40), f"Page {pnum}", fill=MUTED, font=f_small)
+        pages.append(pg)
+
+    page, draw = new_land_page()
+    y = draw_table_header(draw, 114)
+
+    if not rows:
+        draw.text((m_x + 12, y + 20), "No matching records selected.", fill=MUTED, font=f_cell)
+    else:
+        for r_idx, row in enumerate(rows):
+            cell_lines = []
+            max_lines = 1
+            for key, _ in cols:
+                wrapped = _wrap_text(draw, _safe_text(row.get(key)), f_cell, col_w - 16)[:4]
+                cell_lines.append(wrapped)
+                if len(wrapped) > max_lines:
+                    max_lines = len(wrapped)
+            row_h = max(34, max_lines * 20 + 14)
+
+            if y + row_h > L_H - 72:
+                finish_page(page, draw, len(pages) + 1)
+                page, draw = new_land_page()
+                y = draw_table_header(draw, 114)
+
+            fill_col = (250, 249, 246) if r_idx % 2 == 1 else (255, 255, 255)
+            draw.rectangle([(m_x, y), (m_x + col_w * len(cols), y + row_h)], fill=fill_col, outline=LINE, width=1)
+            for c_idx, lines_list in enumerate(cell_lines):
+                cx = m_x + c_idx * col_w + 8
+                for l_idx, txt_line in enumerate(lines_list):
+                    draw.text((cx, y + 7 + l_idx * 20), txt_line, fill=INK, font=f_cell)
+            y += row_h
+
+    finish_page(page, draw, len(pages) + 1)
+    buf = io.BytesIO()
+    pages[0].save(buf, format="PDF", resolution=150.0, save_all=True, append_images=pages[1:])
+    return buf.getvalue()

@@ -27,6 +27,10 @@ nav a.staff,nav a.admin{border:1px solid var(--line)}
 .step-item.done{border-color:var(--ok);background:rgba(46,139,87,.09);color:var(--ink);font-weight:600}
 .step-item .step-dot{width:26px;height:26px;border-radius:50%;margin:0 auto 6px;display:grid;place-items:center;background:var(--line);color:var(--muted);font-weight:700;font-size:.82rem}
 .step-item.done .step-dot{background:var(--ok);color:#fff}
+.chk{width:17px;height:17px;accent-color:var(--brand);cursor:pointer;margin:0}
+.export-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.export-opt{display:flex;align-items:center;gap:8px;font-weight:500;font-size:.88rem;cursor:pointer}
+.export-opt input{width:auto}
 @media (max-width:720px){.stepper{grid-template-columns:1fr 1fr}}
 .burger{display:none;background:none;border:0;font-size:1.5rem;color:var(--ink)}
 main{min-height:70vh}

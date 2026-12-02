@@ -173,6 +173,18 @@ const I18N = {
     posterVerifyLabel: "Enter last 4 digits of registered phone or registered email to unlock poster:",
     posterVerifyPh: "e.g. 3393 or email@example.com",
     posterCreateBtn: "📄 Create / Print Missing Poster + QR",
+    exportBtnAll: "⬇ Export",
+    exportModalTitleCases: "Select & Export Cases",
+    exportModalTitleSightings: "Select & Export Sightings",
+    exportScopeLabel: "Rows to export:",
+    exportScopeSelected: "Only checked rows",
+    exportScopeAll: "All matching records",
+    exportFormatsLabel: "Formats to export at a time (select 1 or all):",
+    exportFieldsLabel: "Columns / options to include:",
+    exportAllCols: "Select All",
+    exportNoneCols: "Clear",
+    exportNowBtn: "⬇ Download Export",
+    exportEmptyErr: "Please choose at least one column and one format.",
   },
   hi: {
     pageTitle: "MPIS – लापता व्यक्ति पहचान प्रणाली",
@@ -344,6 +356,18 @@ const I18N = {
     posterVerifyLabel: "पोस्टर बनाने के लिए पंजीकृत फ़ोन के अंतिम 4 अंक या पंजीकृत ईमेल दर्ज करें:",
     posterVerifyPh: "जैसे: 3393 या email@example.com",
     posterCreateBtn: "📄 लापता पोस्टर और QR बनाएं / प्रिंट करें",
+    exportBtnAll: "⬇ एक्सपोर्ट करें",
+    exportModalTitleCases: "केस चुनें और एक्सपोर्ट करें",
+    exportModalTitleSightings: "साइटिंग्स चुनें और एक्सपोर्ट करें",
+    exportScopeLabel: "कौन सी पंक्तियाँ एक्सपोर्ट करें:",
+    exportScopeSelected: "केवल चुनी गई पंक्तियाँ",
+    exportScopeAll: "सभी रिकॉर्ड",
+    exportFormatsLabel: "एक साथ कौन से फॉर्मेट डाउनलोड करें (1 या सभी चुनें):",
+    exportFieldsLabel: "शामिल करने के लिए विकल्प / कॉलम चुनें:",
+    exportAllCols: "सभी चुनें",
+    exportNoneCols: "हटाएं",
+    exportNowBtn: "⬇ एक्सपोर्ट डाउनलोड करें",
+    exportEmptyErr: "कृपया कम से कम एक कॉलम और एक फॉर्मेट चुनें।",
   }
 };
 
@@ -1073,17 +1097,182 @@ async function matchesPane(p){
   sel.onchange = load; load();
 }
 
+const CASE_EXPORT_FIELDS = [
+  ["code", "Case ID"],
+  ["name", "Name"],
+  ["age", "Age"],
+  ["gender", "Gender"],
+  ["date_missing", "Date Missing"],
+  ["last_seen_location", "Last Seen Location"],
+  ["latitude", "Latitude"],
+  ["longitude", "Longitude"],
+  ["marks", "Identifying Marks"],
+  ["contact_name", "Contact Name"],
+  ["contact_phone", "Contact Phone"],
+  ["contact_email", "Contact Email"],
+  ["preferred_language", "Alert Language"],
+  ["status", "Status"],
+  ["created_at", "Registered At"],
+  ["updated_at", "Updated At"],
+];
+
+const SIGHTING_EXPORT_FIELDS = [
+  ["code", "Sighting ID"],
+  ["location", "Location"],
+  ["latitude", "Latitude"],
+  ["longitude", "Longitude"],
+  ["description", "Description"],
+  ["reporter_name", "Reporter Name"],
+  ["reporter_contact", "Reporter Contact"],
+  ["report_language", "Report Language"],
+  ["created_at", "Reported At"],
+];
+
+function openExportModal({ kind, selectedIds, allIds }){
+  const existing = document.getElementById("admin-export-modal");
+  if (existing) existing.remove();
+  const catalog = kind === "cases" ? CASE_EXPORT_FIELDS : SIGHTING_EXPORT_FIELDS;
+  const hasSel = selectedIds.length > 0;
+  const m = document.createElement("div");
+  m.id = "admin-export-modal";
+  m.className = "modal";
+  m.innerHTML = `<div class="box" style="max-width:580px">
+    <h2 style="margin-bottom:10px">${esc(kind === "cases" ? t("exportModalTitleCases") : t("exportModalTitleSightings"))}</h2>
+    <div style="margin-bottom:12px">
+      <strong>${esc(t("exportScopeLabel"))}</strong>
+      <div class="export-grid" style="grid-template-columns:1fr">
+        ${hasSel ? `<label class="export-opt"><input type="radio" name="ex-scope" value="selected" checked> ${esc(t("exportScopeSelected"))} (${selectedIds.length})</label>` : ""}
+        <label class="export-opt"><input type="radio" name="ex-scope" value="all" ${hasSel ? "" : "checked"}> ${esc(t("exportScopeAll"))} (${allIds.length})</label>
+      </div>
+    </div>
+    <div style="margin-bottom:12px">
+      <strong>${esc(t("exportFormatsLabel"))}</strong>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px">
+        <label class="export-opt"><input type="checkbox" class="ex-fmt" value="csv" checked> CSV (Excel)</label>
+        <label class="export-opt"><input type="checkbox" class="ex-fmt" value="pdf"> PDF Table</label>
+        <label class="export-opt"><input type="checkbox" class="ex-fmt" value="json"> JSON Data</label>
+      </div>
+    </div>
+    <div style="margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>${esc(t("exportFieldsLabel"))}</strong>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="btn ghost small" id="ex-all-cols">${esc(t("exportAllCols"))}</button>
+          <button type="button" class="btn ghost small" id="ex-none-cols">${esc(t("exportNoneCols"))}</button>
+        </div>
+      </div>
+      <div class="export-grid">
+        ${catalog.map(([k, lbl]) => `<label class="export-opt"><input type="checkbox" class="ex-col" value="${esc(k)}" checked> ${esc(lbl)}</label>`).join("")}
+      </div>
+    </div>
+    <div class="error" id="ex-err" style="margin-top:6px"></div>
+    <div class="actions" style="justify-content:flex-end;margin-top:14px">
+      <button type="button" class="btn ghost small" id="ex-cancel">${esc(t("modalCancelBtn"))}</button>
+      <button type="button" class="btn ok small" id="ex-go">${esc(t("exportNowBtn"))}</button>
+    </div>
+  </div>`;
+  document.body.appendChild(m);
+  const close = () => m.remove();
+  m.onclick = e => { if (e.target === m) close(); };
+  m.querySelector("#ex-cancel").onclick = close;
+  m.querySelector("#ex-all-cols").onclick = () => m.querySelectorAll(".ex-col").forEach(c => c.checked = true);
+  m.querySelector("#ex-none-cols").onclick = () => m.querySelectorAll(".ex-col").forEach(c => c.checked = false);
+
+  m.querySelector("#ex-go").onclick = async () => {
+    const fields = Array.from(m.querySelectorAll(".ex-col:checked")).map(c => c.value);
+    const formats = Array.from(m.querySelectorAll(".ex-fmt:checked")).map(c => c.value);
+    const scope = (m.querySelector('input[name="ex-scope"]:checked') || {}).value || "all";
+    const errEl = m.querySelector("#ex-err");
+    if (!fields.length || !formats.length) { errEl.textContent = t("exportEmptyErr"); return; }
+    errEl.textContent = "";
+    const goBtn = m.querySelector("#ex-go");
+    goBtn.disabled = true;
+    const oldTxt = goBtn.textContent;
+    goBtn.textContent = "Exporting…";
+    try {
+      const ids = scope === "selected" ? selectedIds : allIds;
+      const res = await fetch(`/api/admin/export/${kind}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, fields, formats }),
+      });
+      if (!res.ok) {
+        let msg = `Export failed (HTTP ${res.status})`;
+        try { const j = await res.json(); if (j.error) msg = j.error; } catch(e) {}
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const disp = res.headers.get("Content-Disposition") || "";
+      const match = disp.match(/filename="([^"]+)"/);
+      const fname = match ? match[1] : `MPIS_${kind}_Export.${formats.length > 1 ? "zip" : formats[0]}`;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = fname;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast(`Downloaded ${fname}`);
+      close();
+    } catch (ex) {
+      errEl.textContent = ex.message;
+      goBtn.disabled = false;
+      goBtn.textContent = oldTxt;
+    }
+  };
+}
+
+function wireTableSelection(container, exportBtnId, kind, visibleRows){
+  const selected = new Set();
+  const btn = document.getElementById(exportBtnId);
+  const allChk = container.querySelector("#chk-all");
+  const rowChks = Array.from(container.querySelectorAll(".row-chk"));
+  const syncUi = () => {
+    if (allChk) allChk.checked = rowChks.length > 0 && selected.size === rowChks.length;
+    if (btn) {
+      btn.disabled = visibleRows.length === 0;
+      btn.textContent = selected.size > 0 ? `${t("exportBtnAll")} (${selected.size})` : `${t("exportBtnAll")} (${visibleRows.length})`;
+    }
+  };
+  if (allChk) {
+    allChk.onchange = () => {
+      selected.clear();
+      rowChks.forEach(c => {
+        c.checked = allChk.checked;
+        if (allChk.checked) selected.add(Number(c.dataset.id));
+      });
+      syncUi();
+    };
+  }
+  rowChks.forEach(c => {
+    c.onchange = () => {
+      const id = Number(c.dataset.id);
+      if (c.checked) selected.add(id); else selected.delete(id);
+      syncUi();
+    };
+  });
+  if (btn) {
+    btn.onclick = () => openExportModal({
+      kind,
+      selectedIds: Array.from(selected),
+      allIds: visibleRows.map(r => r.id),
+    });
+  }
+  syncUi();
+}
+
 async function casesPane(p){
   p.innerHTML = `<div class="toolbar"><input id="q" placeholder="${esc(t("searchCasesPh"))}"><select id="st"><option value="">${esc(t("allStatuses"))}</option>
-    ${["Active","Under Investigation","Probable Match Found","Verified","Closed"].map(s=>`<option>${s}</option>`).join("")}</select></div>
+    ${["Active","Under Investigation","Probable Match Found","Verified","Closed"].map(s=>`<option>${s}</option>`).join("")}</select>
+    <button type="button" class="btn small" id="export-cases-btn">${esc(t("exportBtnAll"))}</button></div>
     <div class="tablewrap" id="tb"></div>`;
   const load = async () => {
     const rows = await api(`/admin/cases?q=${encodeURIComponent(q.value)}&status=${encodeURIComponent(st.value)}`);
-    document.getElementById("tb").innerHTML = rows.length ? `<table><tr><th></th><th>Case ID</th><th>Name</th><th>Age</th><th>Last seen</th><th>Lang</th><th>Status</th><th>Registered</th></tr>
-      ${rows.map(c => `<tr style="cursor:pointer" data-id="${c.id}"><td onclick="event.stopPropagation()"><img src="${img(c.photo)}" alt="" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}"></td><td><strong>${esc(c.code || "#"+c.id)}</strong></td><td>${esc(c.name)}</td><td>${c.age ?? "-"}</td>
+    const tb = document.getElementById("tb");
+    tb.innerHTML = rows.length ? `<table><tr><th style="width:34px"><input type="checkbox" class="chk" id="chk-all" title="Select all"></th><th></th><th>Case ID</th><th>Name</th><th>Age</th><th>Last seen</th><th>Lang</th><th>Status</th><th>Registered</th></tr>
+      ${rows.map(c => `<tr style="cursor:pointer" data-id="${c.id}"><td onclick="event.stopPropagation()"><input type="checkbox" class="chk row-chk" data-id="${c.id}"></td><td onclick="event.stopPropagation()"><img src="${img(c.photo)}" alt="" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}"></td><td><strong>${esc(c.code || "#"+c.id)}</strong></td><td>${esc(c.name)}</td><td>${c.age ?? "-"}</td>
         <td>${esc(c.last_seen_location||"-")}</td><td><span class="pill">${(c.preferred_language||"en").toUpperCase()}</span></td><td><span class="pill ${esc(c.status)}">${esc(c.status)}</span></td><td>${esc(c.created_at)}</td></tr>`).join("")}</table>`
       : `<div class="empty">No cases found.</div>`;
-    document.querySelectorAll("tr[data-id]").forEach(r => r.onclick = (e) => { if (!e.target.closest("img")) caseModal(r.dataset.id); });
+    wireTableSelection(tb, "export-cases-btn", "cases", rows);
+    document.querySelectorAll("tr[data-id]").forEach(r => r.onclick = (e) => { if (!e.target.closest("img") && !e.target.closest("input")) caseModal(r.dataset.id); });
   };
   const q = document.getElementById("q"), st = document.getElementById("st");
   let timer; q.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 300); }; st.onchange = load; load();
@@ -1112,10 +1301,15 @@ async function caseModal(id){
 
 async function sightingsPane(p){
   const rows = await api("/admin/sightings");
-  p.innerHTML = rows.length ? `<div class="tablewrap"><table><tr><th></th><th>Sighting ID</th><th>Location</th><th>Details</th><th>Reporter</th><th>Time</th></tr>
-    ${rows.map(s=>`<tr><td><img src="${img(s.photo)}" alt="" data-zoom="${img(s.photo)}" data-cap="${esc(s.code || "#"+s.id)} · ${esc(s.location)}"></td><td><strong>${esc(s.code || "#"+s.id)}</strong></td><td>${esc(s.location)}</td><td>${esc(s.description||"-")}</td>
-    <td>${esc(s.reporter_name||"-")}<br><small>${esc(s.reporter_contact||"")}</small></td><td>${esc(s.created_at)}</td></tr>`).join("")}</table></div>`
+  p.innerHTML = `<div class="toolbar" style="justify-content:flex-end">
+    <button type="button" class="btn small" id="export-sightings-btn">${esc(t("exportBtnAll"))}</button></div>
+    <div class="tablewrap" id="sg-tb"></div>`;
+  const tb = document.getElementById("sg-tb");
+  tb.innerHTML = rows.length ? `<table><tr><th style="width:34px"><input type="checkbox" class="chk" id="chk-all" title="Select all"></th><th></th><th>Sighting ID</th><th>Location</th><th>Details</th><th>Reporter</th><th>Time</th></tr>
+    ${rows.map(s=>`<tr><td><input type="checkbox" class="chk row-chk" data-id="${s.id}"></td><td><img src="${img(s.photo)}" alt="" data-zoom="${img(s.photo)}" data-cap="${esc(s.code || "#"+s.id)} · ${esc(s.location)}"></td><td><strong>${esc(s.code || "#"+s.id)}</strong></td><td>${esc(s.location)}</td><td>${esc(s.description||"-")}</td>
+    <td>${esc(s.reporter_name||"-")}<br><small>${esc(s.reporter_contact||"")}</small></td><td>${esc(s.created_at)}</td></tr>`).join("")}</table>`
     : `<div class="empty">No sightings yet.</div>`;
+  wireTableSelection(tb, "export-sightings-btn", "sightings", rows);
 }
 
 async function alertsPane(p){
