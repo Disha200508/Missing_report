@@ -34,6 +34,7 @@ from notifier import (
     is_twilio_whatsapp_configured,
     is_fast2sms_configured,
 )
+from pdf_export import build_match_report_pdf, haversine_km
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(HERE, "uploads")
@@ -120,6 +121,17 @@ def clean(v, n=300):
 def normalize_lang(v):
     s = (v or "").strip().lower()
     return "hi" if s.startswith("hi") else "en"
+
+def parse_coord(v, low, high):
+    if v in (None, ""):
+        return None
+    try:
+        num = round(float(v), 6)
+        if low <= num <= high:
+            return num
+    except Exception:
+        pass
+    return None
 
 def save_photo(file_storage, subdir="missing_persons"):
     """Validate + re-encode as JPEG (also strips EXIF/GPS metadata) into the category folder. Returns relative path."""
@@ -379,6 +391,8 @@ def register_case():
     phone = clean(f.get("contact_phone"), 20)
     email = clean(f.get("contact_email"), 120)
     pref_lang = normalize_lang(f.get("preferred_language"))
+    lat = parse_coord(f.get("latitude"), -90.0, 90.0)
+    lng = parse_coord(f.get("longitude"), -180.0, 180.0)
     if not phone and not email:
         return err("Please give a phone number or email so we can contact you if a match is verified")
     if phone and not re.fullmatch(r"[+\d][\d\s\-]{6,18}", phone): return err("Phone number looks invalid")
@@ -400,6 +414,8 @@ def register_case():
         "age": age,
         "gender": clean(f.get("gender"), 20),
         "last_seen_location": clean(f.get("last_seen_location")),
+        "latitude": lat,
+        "longitude": lng,
         "date_missing": clean(f.get("date_missing"), 20),
         "marks": clean(f.get("marks"), 500),
         "contact_name": clean(f.get("contact_name"), 100),
@@ -435,6 +451,8 @@ def report_sighting():
     f = request.form
     location = clean(f.get("location"))
     report_lang = normalize_lang(f.get("report_language"))
+    lat = parse_coord(f.get("latitude"), -90.0, 90.0)
+    lng = parse_coord(f.get("longitude"), -180.0, 180.0)
     if not location: return err("Please tell us where the person was seen")
     try:
         photo = save_photo(request.files.get("photo"), "sightings")
@@ -450,6 +468,8 @@ def report_sighting():
         "id": sighting_id,
         "code": sighting_code,
         "location": location,
+        "latitude": lat,
+        "longitude": lng,
         "description": clean(f.get("description"), 800),
         "reporter_name": clean(f.get("reporter_name"), 100),
         "reporter_contact": clean(f.get("reporter_contact"), 120),
@@ -477,18 +497,84 @@ def report_sighting():
     return jsonify({"sighting_id": sighting_code, "numeric_id": sighting_id,
                     "report_language": report_lang, "message": ok_msg}), 201
 
+def _sanitize_public_event(event_text: str) -> dict:
+    txt = (event_text or "").strip()
+    low = txt.lower()
+    if "registered" in low:
+        return {
+            "label_en": "Case registered & AI biometric index activated",
+            "label_hi": "केस दर्ज किया गया और AI फेस स्कैन सक्रिय हुआ",
+        }
+    if "verified" in low:
+        return {
+            "label_en": "Potential sighting verified by administrator & alert dispatched",
+            "label_hi": "एडमिन द्वारा मिलान सत्यापित कर परिवार को सूचना भेजी गई",
+        }
+    if "alert resent" in low:
+        return {
+            "label_en": "Follow-up update sent to registered family contact",
+            "label_hi": "पंजीकृत परिवार संपर्क को अनुवर्ती सूचना भेजी गई",
+        }
+    if "probable match flagged" in low:
+        return {
+            "label_en": "AI scan flagged a potential lead for administrator review",
+            "label_hi": "AI स्कैन ने एडमिन समीक्षा के लिए संभावित संकेत चिह्नित किया",
+        }
+    if "rejected" in low:
+        return {
+            "label_en": "Automated lead reviewed and cleared by administrator",
+            "label_hi": "एडमिन द्वारा संभावित संकेत की समीक्षा पूरी कर ली गई",
+        }
+    if "reopened" in low:
+        return {
+            "label_en": "Lead reopened for additional review",
+            "label_hi": "अतिरिक्त समीक्षा के लिए पुनः खोला गया",
+        }
+    if "status changed to" in low:
+        new_st = txt.split("to", 1)[-1].strip()
+        return {
+            "label_en": f"Case status updated to {new_st}",
+            "label_hi": f"केस स्थिति अपडेट हुई: {new_st}",
+        }
+    return {
+        "label_en": "Case update recorded",
+        "label_hi": "केस अपडेट दर्ज किया गया",
+    }
+
 @app.get("/api/cases/<case_ref>/status")
 def case_status(case_ref):
     ref = clean(case_ref, 40).upper()
     flt = {"id": int(ref)} if ref.isdigit() else {"code": ref}
-    r = db().missing_persons.find_one(flt, {"_id": 0, "id": 1, "code": 1, "status": 1, "updated_at": 1})
+    d = db()
+    r = d.missing_persons.find_one(
+        flt,
+        {"_id": 0, "id": 1, "code": 1, "status": 1, "created_at": 1, "updated_at": 1, "preferred_language": 1},
+    )
     if not r: return err("No case found with that ID", 404)
+    hist_rows = list(d.history.find({"case_id": r["id"]}, {"_id": 0, "event": 1, "created_at": 1}).sort("id", 1))
+    timeline = []
+    for h in hist_rows:
+        item = _sanitize_public_event(h.get("event"))
+        item["created_at"] = h.get("created_at")
+        timeline.append(item)
+    match_count = d.matches.count_documents({"case_id": r["id"]})
+    status_val = r["status"]
+    stages = {
+        "registered": True,
+        "scanning": True,
+        "under_review": status_val in ("Under Investigation", "Probable Match Found", "Verified", "Closed") or match_count > 0,
+        "resolved": status_val in ("Verified", "Closed"),
+    }
     return jsonify({
         "id": r.get("code") or str(r["id"]),
         "numeric_id": r["id"],
-        "status": r["status"],
+        "status": status_val,
+        "created_at": r.get("created_at") or r["updated_at"],
         "updated_at": r["updated_at"],
-    })   # status only - no personal data
+        "preferred_language": normalize_lang(r.get("preferred_language")),
+        "stages": stages,
+        "timeline": timeline,
+    })   # privacy-safe public timeline - no personal data or photos
 
 @app.get("/api/stats")
 def stats():
@@ -606,12 +692,24 @@ def admin_matches():
             "created_at": m["created_at"], "reviewed_by": m.get("reviewed_by"), "reviewed_at": m.get("reviewed_at"),
             "case_id": c["id"], "case_code": c.get("code") or f"#{c['id']}", "name": c["name"], "age": c.get("age"), "gender": c.get("gender"),
             "last_seen_location": c.get("last_seen_location"), "case_photo": c["photo"],
+            "case_lat": c.get("latitude"), "case_lng": c.get("longitude"),
             "contact_name": c.get("contact_name"), "contact_phone": c.get("contact_phone"), "contact_email": c.get("contact_email"),
             "preferred_language": normalize_lang(c.get("preferred_language")),
             "sighting_id": s["id"], "sighting_code": s.get("code") or f"#{s['id']}", "sighting_location": s["location"], "description": s.get("description"),
+            "sighting_lat": s.get("latitude"), "sighting_lng": s.get("longitude"),
+            "gps_distance_km": haversine_km(c.get("latitude"), c.get("longitude"), s.get("latitude"), s.get("longitude")),
             "seen_at": s["created_at"], "sighting_photo": s["photo"],
         })
     return jsonify(out)
+
+def _load_photo_bytes_for_doc(doc):
+    if not doc:
+        return None
+    if doc.get("photo_bytes"):
+        return bytes(doc["photo_bytes"])
+    if doc.get("photo"):
+        return read_photo_bytes(doc["photo"])
+    return None
 
 @app.get("/api/admin/matches/<int:mid>")
 @admin_required
@@ -624,7 +722,31 @@ def admin_match_detail(mid):
     s = d.sightings.find_one({"id": m["sighting_id"]}, {"_id": 0, "embedding": 0, "photo_bytes": 0})
     hist = list(d.history.find({"case_id": m["case_id"]}, {"_id": 0, "event": 1, "actor": 1, "created_at": 1}).sort("id", 1))
     notifs = list(d.notifications.find({"match_id": mid}, {"_id": 0}).sort("id", -1))
-    return jsonify({"match": m, "case": c, "sighting": s, "history": hist, "notifications": notifs})
+    gps_km = haversine_km(
+        (c or {}).get("latitude"), (c or {}).get("longitude"),
+        (s or {}).get("latitude"), (s or {}).get("longitude"),
+    )
+    return jsonify({"match": m, "case": c, "sighting": s, "history": hist, "notifications": notifs, "gps_distance_km": gps_km})
+
+@app.get("/api/admin/matches/<int:mid>/pdf")
+@admin_required
+def admin_match_pdf(mid):
+    """Generate and download a formatted A4 PDF investigation dossier for this match."""
+    d = db()
+    m = d.matches.find_one({"id": mid}, {"_id": 0})
+    if not m: return err("Match not found", 404)
+    c = d.missing_persons.find_one({"id": m["case_id"]}, {"_id": 0, "embedding": 0})
+    s = d.sightings.find_one({"id": m["sighting_id"]}, {"_id": 0, "embedding": 0})
+    hist = list(d.history.find({"case_id": m["case_id"]}, {"_id": 0, "event": 1, "actor": 1, "created_at": 1}).sort("id", 1))
+    notifs = list(d.notifications.find({"match_id": mid}, {"_id": 0}).sort("id", -1))
+    c_bytes = _load_photo_bytes_for_doc(c)
+    s_bytes = _load_photo_bytes_for_doc(s)
+    pdf_bytes = build_match_report_pdf(m, c, s, hist, notifs, c_bytes, s_bytes, now())
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="MPIS_Match_Report_{mid}.pdf"'},
+    )
 
 def make_alert_message(case, sighting=None, custom_msg=None):
     if custom_msg and str(custom_msg).strip():

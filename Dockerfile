@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libglib2.0-0 libsm6 libxext6 libxrender1 tzdata \
+    libglib2.0-0 libsm6 libxext6 libxrender1 tzdata fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # Upgrade pip first to avoid typing-extensions metadata parsing bugs

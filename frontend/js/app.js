@@ -135,6 +135,23 @@ const I18N = {
     noPendingAlerts: "No pending probable-match alerts.",
     adminMatchAlerts: "Admin Match Alerts",
     familyNotifsSent: "Family Notifications Sent",
+    posterBtn: "📄 Download / Share Missing Poster + QR",
+    useGpsBtn: "📍 Use my current location",
+    gpsLocating: "Getting GPS…",
+    gpsSavedPrefix: "GPS captured:",
+    gpsUnsupported: "Location access is not available in this browser.",
+    gpsDenied: "Could not access your GPS location. Please allow location permission or type the address manually.",
+    qrCaseBanner: "Reporting sighting from Missing Person Poster QR for Case",
+    stepReg: "Case Registered",
+    stepAi: "AI Face Scan Active",
+    stepReview: "Admin Review",
+    stepVerified: "Match Verified",
+    refreshStatusBtn: "↻ Refresh live status",
+    autoRefreshLabel: "Auto-refresh (15s)",
+    liveTimelineHeading: "Live Case Activity Timeline",
+    privacyTimelineNote: "For privacy protection, matched photos and third-party contact details remain restricted to authorized administrators.",
+    exportPdfBtn: "📄 Export Report as PDF",
+    viewMapLink: "🗺 View on Map",
   },
   hi: {
     pageTitle: "MPIS – लापता व्यक्ति पहचान प्रणाली",
@@ -268,6 +285,23 @@ const I18N = {
     noPendingAlerts: "समीक्षा के लिए कोई संभावित मिलान अलर्ट नहीं है।",
     adminMatchAlerts: "एडमिन मिलान अलर्ट",
     familyNotifsSent: "परिवार को भेजी गई सूचनाएं",
+    posterBtn: "📄 शेयर करने योग्य पोस्टर और QR डाउनलोड करें",
+    useGpsBtn: "📍 मेरा वर्तमान स्थान उपयोग करें",
+    gpsLocating: "स्थान खोजा जा रहा है…",
+    gpsSavedPrefix: "GPS स्थान सहेजा गया:",
+    gpsUnsupported: "इस ब्राउज़र में लोकेशन सुविधा उपलब्ध नहीं है।",
+    gpsDenied: "आपका GPS स्थान प्राप्त नहीं हो सका। कृपया लोकेशन अनुमति दें या पता स्वयं लिखें।",
+    qrCaseBanner: "लापता व्यक्ति के पोस्टर QR कोड से रिपोर्ट की जा रही है — केस:",
+    stepReg: "केस दर्ज",
+    stepAi: "AI फेस स्कैन सक्रिय",
+    stepReview: "एडमिन समीक्षा",
+    stepVerified: "मिलान सत्यापित",
+    refreshStatusBtn: "↻ लाइव स्थिति रीफ़्रेश करें",
+    autoRefreshLabel: "ऑटो-रीफ़्रेश (15 सेकंड)",
+    liveTimelineHeading: "लाइव केस गतिविधि टाइमलाइन",
+    privacyTimelineNote: "गोपनीयता सुरक्षा के लिए, मिलान की गई फोटो और संपर्क विवरण केवल अधिकृत एडमिन तक सीमित रहते हैं।",
+    exportPdfBtn: "📄 PDF रिपोर्ट डाउनलोड करें",
+    viewMapLink: "🗺 मैप पर देखें",
   }
 };
 
@@ -363,15 +397,22 @@ const postJSON = (p, body) => api(p, {method:"POST", headers:{"Content-Type":"ap
 const img = n => "/api/admin/images/" + String(n || "").split("/").map(encodeURIComponent).join("/");
 
 /* ------------------------------------------------ router */
+let liveTrackTimer = null;
 const routes = {"/": home, "/register": registerPage, "/report": reportPage, "/track": trackPage, "/admin": adminPage};
+function getRouteInfo(){
+  const raw = location.hash.replace("#","") || "/";
+  const [path, queryStr] = raw.split("?");
+  return { path: path || "/", params: new URLSearchParams(queryStr || "") };
+}
 function router(){
+  if (liveTrackTimer) { clearInterval(liveTrackTimer); liveTrackTimer = null; }
   applyChromeLanguage();
-  const path = location.hash.replace("#","") || "/";
+  const { path, params } = getRouteInfo();
   const reportMatch = path.match(/^\/admin\/report\/(\d+)$/);
   if (reportMatch) {
     reportDetailPage(reportMatch[1]);
   } else {
-    (routes[path] || home)();
+    (routes[path] || home)(params);
   }
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("active", a.getAttribute("href") === "#"+path));
   document.getElementById("menu").classList.remove("open");
@@ -539,17 +580,66 @@ function openAlertModal({ title, submitLabel, contactName, phone, email, preferr
   };
 }
 
+function wireLocationBtn(btnId, inputSelector, latId, lngId, statusId){
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  btn.onclick = () => {
+    if (!navigator.geolocation) { toast(t("gpsUnsupported")); return; }
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = t("gpsLocating");
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude.toFixed(6);
+        const lng = pos.coords.longitude.toFixed(6);
+        const latEl = document.getElementById(latId);
+        const lngEl = document.getElementById(lngId);
+        if (latEl) latEl.value = lat;
+        if (lngEl) lngEl.value = lng;
+        const inp = document.querySelector(inputSelector);
+        let label = `${lat}, ${lng}`;
+        try {
+          const resp = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=${lang}`);
+          if (resp.ok) {
+            const j = await resp.json();
+            if (j.display_name) label = j.display_name;
+          }
+        } catch(e) {}
+        if (inp) inp.value = label;
+        const stEl = document.getElementById(statusId);
+        if (stEl) stEl.textContent = `${t("gpsSavedPrefix")} ${lat}, ${lng}`;
+        btn.disabled = false;
+        btn.textContent = oldText;
+      },
+      () => {
+        toast(t("gpsDenied"));
+        btn.disabled = false;
+        btn.textContent = oldText;
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+}
+
 /* ------------------------------------------------ register missing */
 function registerPage(){
   $app.innerHTML = `<div class="wrap narrow"><h1>${esc(t("regTitle"))}</h1>
   <p>${esc(t("regSub"))}</p>
   <div class="notice" style="margin-bottom:14px">${esc(t("caseIdLabel"))} <strong id="preview-id">${esc(t("assigningId"))}</strong></div>
   <form class="card" id="f">
+    <input type="hidden" name="latitude" id="reg-lat">
+    <input type="hidden" name="longitude" id="reg-lng">
     <div class="row"><label>${esc(t("fullName"))}<input name="name" required maxlength="100"></label>
       <label>${esc(t("age"))}<input name="age" type="number" min="0" max="120"></label></div>
     <div class="row"><label>${esc(t("gender"))}<select name="gender"><option value="">${esc(t("selectOpt"))}</option><option value="Female">${esc(t("female"))}</option><option value="Male">${esc(t("male"))}</option><option value="Other">${esc(t("other"))}</option></select></label>
       <label>${esc(t("dateMissing"))}<input name="date_missing" type="date"></label></div>
-    <label>${esc(t("lastSeen"))}<input name="last_seen_location" placeholder="${esc(t("lastSeenPh"))}"></label>
+    <label>${esc(t("lastSeen"))}
+      <div class="loc-row">
+        <input name="last_seen_location" id="reg-loc" placeholder="${esc(t("lastSeenPh"))}">
+        <button type="button" class="btn ghost small" id="reg-gps-btn">${esc(t("useGpsBtn"))}</button>
+      </div>
+      <small id="reg-gps-status"></small>
+    </label>
     <label>${esc(t("marks"))}<textarea name="marks" rows="2" maxlength="500"></textarea></label>
     ${photoField()}
     <h3 style="margin:6px 0 0">${esc(t("contactHeading"))}</h3>
@@ -574,30 +664,68 @@ function registerPage(){
     if (el) el.textContent = r.case_id;
   }).catch(() => {});
   wirePreview();
-  submitForm(document.getElementById("f"), "/cases", r => {
+  wireLocationBtn("reg-gps-btn", "#reg-loc", "reg-lat", "reg-lng", "reg-gps-status");
+
+  const formEl = document.getElementById("f");
+  let draftCase = null;
+  formEl.addEventListener("submit", () => {
+    const fd = new FormData(formEl);
+    const prevEl = document.getElementById("preview");
+    draftCase = {
+      name: fd.get("name"),
+      age: fd.get("age"),
+      gender: fd.get("gender"),
+      date_missing: fd.get("date_missing"),
+      last_seen_location: fd.get("last_seen_location"),
+      marks: fd.get("marks"),
+      preferred_language: fd.get("preferred_language") || lang,
+      photoSrc: (prevEl && prevEl.src) ? prevEl.src : "",
+    };
+  }, true);
+
+  submitForm(formEl, "/cases", r => {
+    const posterData = { ...(draftCase || {}), code: r.case_id, case_id: r.case_id };
+    const pLang = posterData.preferred_language || lang;
     $app.innerHTML = `<div class="wrap narrow"><div class="success"><p>${esc(t("regSuccessTitle"))}</p>
       <div class="big">${esc(t("caseIdLabel"))} ${esc(r.case_id)}</div>
-      <p>${esc(t("regSuccessText"))} <a href="#/track">${esc(t("trackCaseBtn"))}</a></p></div></div>`;
+      <p>${esc(t("regSuccessText"))} <a href="#/track?id=${encodeURIComponent(r.case_id)}">${esc(t("trackCaseBtn"))}</a></p>
+      <div class="actions" style="justify-content:flex-start;margin-top:14px">
+        <button class="btn small" type="button" id="open-poster-page">${esc(t("posterBtn"))}</button>
+      </div>
+    </div></div>`;
+    document.getElementById("open-poster-page").onclick = () => openPosterModal(posterData, pLang);
     showReportModal(
       t("regSuccessTitle"),
       t("regSuccessModalLabel"),
       r.case_id,
       t("regSuccessModalBody"),
-      `<a class="btn ghost small" href="#/track">${esc(t("trackCaseBtn"))}</a>`
+      `<button class="btn ok small" type="button" id="modal-poster-btn">${esc(t("posterBtn"))}</button><a class="btn ghost small" href="#/track?id=${encodeURIComponent(r.case_id)}">${esc(t("trackCaseBtn"))}</a>`
     );
+    const mpBtn = document.getElementById("modal-poster-btn");
+    if (mpBtn) mpBtn.onclick = () => openPosterModal(posterData, pLang);
   });
 }
 
 /* ------------------------------------------------ report sighting */
-function reportPage(){
+function reportPage(params){
+  const refCase = params && params.get ? (params.get("case") || "") : "";
   $app.innerHTML = `<div class="wrap narrow"><h1>${esc(t("sightTitle"))}</h1>
   <p>${esc(t("sightSub"))}</p>
+  ${refCase ? `<div class="notice" style="margin-bottom:14px;border-left-color:var(--accent)">${esc(t("qrCaseBanner"))} <strong>${esc(refCase)}</strong></div>` : ""}
   <div class="notice" style="margin-bottom:14px">${esc(t("sightIdLabel"))} <strong id="preview-id">${esc(t("assigningId"))}</strong></div>
   <form class="card" id="f">
     <input type="hidden" name="report_language" value="${esc(lang)}">
+    <input type="hidden" name="latitude" id="sg-lat">
+    <input type="hidden" name="longitude" id="sg-lng">
     ${photoField()}
-    <label>${esc(t("whereSeen"))}<input name="location" required placeholder="${esc(t("whereSeenPh"))}"></label>
-    <label>${esc(t("detailsLabel"))}<textarea name="description" rows="3" maxlength="800" placeholder="${esc(t("detailsPh"))}"></textarea></label>
+    <label>${esc(t("whereSeen"))}
+      <div class="loc-row">
+        <input name="location" id="sg-loc" required placeholder="${esc(t("whereSeenPh"))}">
+        <button type="button" class="btn ghost small" id="sg-gps-btn">${esc(t("useGpsBtn"))}</button>
+      </div>
+      <small id="sg-gps-status"></small>
+    </label>
+    <label>${esc(t("detailsLabel"))}<textarea name="description" rows="3" maxlength="800" placeholder="${esc(t("detailsPh"))}">${refCase ? `Sighting in response to poster ${esc(refCase)}: ` : ""}</textarea></label>
     <div class="row"><label>${esc(t("reporterName"))}<input name="reporter_name"></label>
       <label>${esc(t("reporterContact"))}<input name="reporter_contact"></label></div>
     <div class="notice">${esc(t("emergencyNotice"))}</div>
@@ -609,6 +737,7 @@ function reportPage(){
     if (el) el.textContent = r.sighting_id;
   }).catch(() => {});
   wirePreview();
+  wireLocationBtn("sg-gps-btn", "#sg-loc", "sg-lat", "sg-lng", "sg-gps-status");
   submitForm(document.getElementById("f"), "/sightings", r => {
     $app.innerHTML = `<div class="wrap narrow"><div class="success"><p>${esc(t("regSuccessTitle"))}</p>
       <div class="big">${esc(t("sightIdLabel"))} ${esc(r.sighting_id)}</div>
@@ -623,20 +752,72 @@ function reportPage(){
 }
 
 /* ------------------------------------------------ track */
-function trackPage(){
+function trackPage(params){
+  const initialId = params && params.get ? (params.get("id") || "") : "";
   $app.innerHTML = `<div class="wrap narrow"><h1>${esc(t("trackTitle"))}</h1>
-  <form class="card" id="f"><label>${esc(t("trackIdLabel"))}<input id="cid" type="text" required placeholder="e.g. MP-2026-0001"></label>
-  <div class="error"></div><button class="btn" type="submit">${esc(t("trackCheck"))}</button><div id="out"></div></form></div>`;
-  document.getElementById("f").onsubmit = async e => {
-    e.preventDefault();
-    const out = document.getElementById("out"), er = e.target.querySelector(".error"); er.textContent = ""; out.innerHTML = "";
+  <form class="card" id="f">
+    <label>${esc(t("trackIdLabel"))}<input id="cid" type="text" required value="${esc(initialId)}" placeholder="e.g. MP-2026-0001"></label>
+    <div class="error"></div>
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      <button class="btn" type="submit">${esc(t("trackCheck"))}</button>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-weight:500;cursor:pointer;width:auto">
+        <input type="checkbox" id="auto-refresh" style="width:auto"> ${esc(t("autoRefreshLabel"))}
+      </label>
+    </div>
+    <div id="out"></div>
+  </form></div>`;
+
+  const fetchStatus = async () => {
+    const out = document.getElementById("out"), er = document.querySelector("#f .error");
+    const cid = document.getElementById("cid").value.trim();
+    if (!cid) return;
+    er.textContent = "";
     try{
-      const cid = document.getElementById("cid").value.trim();
       const r = await api(`/cases/${encodeURIComponent(cid)}/status`);
-      out.innerHTML = `<p>${esc(t("trackResultPrefix"))} <strong>${esc(r.id)}</strong> ${esc(t("trackIs"))} <span class="pill ${esc(r.status)}">${esc(r.status)}</span>
-        <br><small>${esc(t("trackLastUpdated"))} ${esc(r.updated_at)}</small></p>`;
-    }catch(ex){ er.textContent = ex.message; }
+      const st = r.stages || {};
+      const steps = [
+        [1, t("stepReg"), !!st.registered],
+        [2, t("stepAi"), !!st.scanning],
+        [3, t("stepReview"), !!st.under_review],
+        [4, t("stepVerified"), !!st.resolved],
+      ];
+      const tl = r.timeline || [];
+      out.innerHTML = `
+        <div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <div>${esc(t("trackResultPrefix"))} <strong>${esc(r.id)}</strong> ${esc(t("trackIs"))} <span class="pill ${esc(r.status)}">${esc(r.status)}</span></div>
+            <button type="button" class="btn ghost small" id="refresh-live">${esc(t("refreshStatusBtn"))}</button>
+          </div>
+          <small style="color:var(--muted)">${esc(t("trackLastUpdated"))} ${esc(r.updated_at)}</small>
+          <div class="stepper">
+            ${steps.map(([num, label, done]) => `
+              <div class="step-item ${done ? "done" : ""}">
+                <div class="step-dot">${done ? "✓" : num}</div>
+                <div>${esc(label)}</div>
+              </div>
+            `).join("")}
+          </div>
+          <h3 style="margin:14px 0 8px">${esc(t("liveTimelineHeading"))}</h3>
+          ${tl.length ? `<ul class="timeline">${tl.map(h => {
+            const label = lang === "hi" ? (h.label_hi || h.label_en) : h.label_en;
+            return `<li>${esc(label)}<small>${esc(h.created_at)}</small></li>`;
+          }).join("")}</ul>` : ""}
+          <div class="notice" style="margin-top:12px;font-size:.84rem">${esc(t("privacyTimelineNote"))}</div>
+        </div>`;
+      const refBtn = document.getElementById("refresh-live");
+      if (refBtn) refBtn.onclick = fetchStatus;
+    }catch(ex){ out.innerHTML = ""; er.textContent = ex.message; }
   };
+
+  document.getElementById("f").onsubmit = async e => { e.preventDefault(); await fetchStatus(); };
+  document.getElementById("auto-refresh").onchange = e => {
+    if (liveTrackTimer) { clearInterval(liveTrackTimer); liveTrackTimer = null; }
+    if (e.target.checked) {
+      fetchStatus();
+      liveTrackTimer = setInterval(fetchStatus, 15000);
+    }
+  };
+  if (initialId) fetchStatus();
 }
 
 /* ------------------------------------------------ admin */
@@ -787,10 +968,13 @@ async function caseModal(id){
     Last seen: ${esc(c.last_seen_location||"-")}<br>Marks: ${esc(c.marks||"-")}<br>Alert Lang: <strong>${(c.preferred_language||"en") === "hi" ? "हिंदी (Hindi)" : "English"}</strong><br>Contact: ${esc(c.contact_name||"")} ${esc(c.contact_phone||"")} ${esc(c.contact_email||"")}</div></div></div>
     <label style="margin-top:14px">Status<select id="ns">${["Active","Under Investigation","Probable Match Found","Verified","Closed"].map(s=>`<option ${s===c.status?"selected":""}>${s}</option>`).join("")}</select></label>
     <h3 style="margin-top:16px">History</h3><ul class="timeline">${history.map(h=>`<li>${esc(h.event)}<small>${esc(h.actor)} · ${esc(h.created_at)}</small></li>`).join("")}</ul>
-    <div class="actions"><button class="btn small" id="sv">Save status</button><button class="btn ghost small" id="cl">Close</button></div></div>`;
+    <div class="actions"><button class="btn small" id="sv">Save status</button><button class="btn ok small" id="cp">📄 Poster + QR</button><button class="btn ghost small" id="cl">Close</button></div></div>`;
   document.body.appendChild(m);
   m.onclick = e => { if (e.target===m) m.remove(); };
   m.querySelector("#cl").onclick = () => m.remove();
+  m.querySelector("#cp").onclick = () => {
+    openPosterModal({ ...c, photoSrc: img(c.photo) }, c.preferred_language || lang);
+  };
   m.querySelector("#sv").onclick = async () => {
     await api(`/admin/cases/${id}/status`, {method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({status:m.querySelector("#ns").value})});
     m.remove(); toast("Status updated"); casesPane(document.getElementById("pane"));
@@ -832,9 +1016,12 @@ async function reportDetailPage(matchId){
   if (!me.user) return loginView();
   $app.innerHTML = `<div class="wrap"><div class="empty">${esc(t("loadingReport"))}</div></div>`;
   try{
-    const {match:m, case:c, sighting:s, history, notifications} = await api("/admin/matches/" + matchId);
+    const {match:m, case:c, sighting:s, history, notifications, gps_distance_km} = await api("/admin/matches/" + matchId);
     const lvl = m.score >= 75 ? "hi" : m.score >= 50 ? "mid" : "lo";
     const prefLang = (c && c.preferred_language === "hi") ? "hi" : "en";
+    const mapLink = (lat, lng) => (lat != null && lng != null)
+      ? ` <a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}" target="_blank" rel="noopener noreferrer">${esc(t("viewMapLink"))}</a>`
+      : "";
     $app.innerHTML = `<div class="wrap">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:18px">
         <div>
@@ -848,6 +1035,7 @@ async function reportDetailPage(matchId){
           <div>
             <h1>Match Report #${m.id}</h1>
             <div class="facts">Detected: ${esc(m.created_at)} · Cosine distance: ${Number(m.distance).toFixed(4)} · Alert Language: <strong>${prefLang === "hi" ? "हिंदी (Hindi)" : "English"}</strong>
+              ${gps_distance_km != null ? ` · 📍 GPS Distance: <strong>${gps_distance_km} km</strong>` : ""}
               ${m.reviewed_by ? `<br>Last reviewed by <strong>${esc(m.reviewed_by)}</strong> on ${esc(m.reviewed_at)}` : ""}
             </div>
           </div>
@@ -855,6 +1043,7 @@ async function reportDetailPage(matchId){
         </div>
         <div class="actions" style="justify-content:flex-start;margin-top:16px">
           ${m.status !== "verified" ? `<button class="btn ok small" data-act="verify">${esc(t("verifyNotifyBtn"))}</button>` : `<button class="btn small" data-act="notify">${esc(t("sendCustomAlertBtn"))}</button>`}
+          <a class="btn accent small" href="/api/admin/matches/${m.id}/pdf" download="MPIS_Match_Report_${m.id}.pdf">${esc(t("exportPdfBtn"))}</a>
           ${m.status !== "rejected" ? `<button class="btn bad small" data-act="reject">${esc(t("markNotSameBtn"))}</button>` : ""}
           ${m.status !== "pending" ? `<button class="btn ghost small" data-act="reopen">${esc(t("reopenBtn"))}</button>` : ""}
         </div>
@@ -872,7 +1061,7 @@ async function reportDetailPage(matchId){
               <strong>${esc(c.code || "#"+c.id)}: ${esc(c.name)}</strong> <span class="pill ${esc(c.status)}">${esc(c.status)}</span><br><br>
               <strong>Age / Gender:</strong> ${c.age ?? "-"} yrs · ${esc(c.gender || "-")}<br>
               <strong>Date missing:</strong> ${esc(c.date_missing || "-")}<br>
-              <strong>Last seen location:</strong> ${esc(c.last_seen_location || "-")}<br>
+              <strong>Last seen location:</strong> ${esc(c.last_seen_location || "-")}${mapLink(c.latitude, c.longitude)}<br>
               <strong>Identifying marks:</strong> ${esc(c.marks || "-")}<br>
               <strong>Alert Language:</strong> ${prefLang === "hi" ? "हिंदी (Hindi)" : "English"}<br>
               <strong>Contact person:</strong> ${esc(c.contact_name || "-")}<br>
@@ -893,7 +1082,7 @@ async function reportDetailPage(matchId){
             </div>
             <div class="facts">
               <strong>${esc(s.code || "#"+s.id)}</strong><br><br>
-              <strong>Location seen:</strong> ${esc(s.location)}<br>
+              <strong>Location seen:</strong> ${esc(s.location)}${mapLink(s.latitude, s.longitude)}<br>
               <strong>Description:</strong> ${esc(s.description || "-")}<br>
               <strong>Reporter name:</strong> ${esc(s.reporter_name || "-")}<br>
               <strong>Reporter contact:</strong> ${esc(s.reporter_contact || "-")}<br>
