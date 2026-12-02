@@ -122,6 +122,85 @@ def normalize_lang(v):
     s = (v or "").strip().lower()
     return "hi" if s.startswith("hi") else "en"
 
+def _mask_phone(phone: str) -> str:
+    digits = re.sub(r"\D", "", phone or "")
+    if not digits:
+        return ""
+    if len(digits) <= 4:
+        return "*" * len(digits)
+    return "*" * (len(digits) - 4) + digits[-4:]
+
+def _mask_email(email: str) -> str:
+    em = (email or "").strip()
+    if "@" not in em:
+        return ""
+    local, domain = em.split("@", 1)
+    prefix = local[:2] if len(local) >= 2 else local[:1]
+    return f"{prefix}***@{domain}"
+
+def _verify_case_owner(case_doc: dict, token: str = "", verify: str = "") -> bool:
+    if not case_doc:
+        return False
+    tok = (token or "").strip()
+    if tok and case_doc.get("poster_token") and tok == case_doc.get("poster_token"):
+        return True
+    ver = (verify or "").strip()
+    if not ver:
+        return False
+    reg_email = (case_doc.get("contact_email") or "").strip().lower()
+    if reg_email and ver.lower() == reg_email:
+        return True
+    reg_digits = re.sub(r"\D", "", case_doc.get("contact_phone") or "")
+    ver_digits = re.sub(r"\D", "", ver)
+    if reg_digits and len(ver_digits) >= 4:
+        if ver_digits == reg_digits or (len(ver_digits) == 4 and reg_digits.endswith(ver_digits)):
+            return True
+        if len(reg_digits) >= 10 and len(ver_digits) >= 10 and reg_digits[-10:] == ver_digits[-10:]:
+            return True
+    return False
+
+def send_registration_email(case_doc: dict) -> tuple[str, str | None]:
+    email = (case_doc.get("contact_email") or "").strip()
+    if not email:
+        return "not_provided", None
+    c_code = case_doc.get("code") or f"#{case_doc['id']}"
+    name = case_doc.get("name") or "Missing Person"
+    contact = case_doc.get("contact_name") or ("परिवार" if normalize_lang(case_doc.get("preferred_language")) == "hi" else "Family")
+    track_url = f"https://missing-report.onrender.com/#/track?id={c_code}"
+    pref = normalize_lang(case_doc.get("preferred_language"))
+
+    if pref == "hi":
+        subject = f"MPIS पंजीकरण पुष्टि: केस आईडी {c_code} ({name})"
+        body = (
+            f"नमस्ते {contact},\n\n"
+            f"लापता व्यक्ति की रिपोर्ट सफलतापूर्वक दर्ज हो गई है।\n\n"
+            f"• केस आईडी (Tracking ID): {c_code}\n"
+            f"• व्यक्ति का नाम: {name}\n"
+            f"• दर्ज समय: {case_doc.get('created_at')} IST\n"
+            f"• लाइव स्थिति ट्रैक करें: {track_url}\n\n"
+            f"आगे के आवश्यक कदम जो आप अभी कर सकते हैं:\n"
+            f"1. केस आईडी {c_code} सुरक्षित रखें और ऊपर दिए गए लिंक से कभी भी लाइव प्रगति देखें।\n"
+            f"2. वेबसाइट के रजिस्ट्रेशन या 'केस ट्रैक करें' पेज से QR कोड वाला लापता पोस्टर डाउनलोड/प्रिंट करें और स्थानीय व्हाट्सएप ग्रुप व क्षेत्रों में साझा करें।\n"
+            f"3. अपना फ़ोन, व्हाट्सएप और ईमेल सक्रिय रखें — जैसे ही एडमिन किसी संभावित मिलान की पुष्टि करेंगे, आपको तुरंत सूचना भेजी जाएगी।\n\n"
+            f"धन्यवाद,\nMPIS टीम (Code4Cause)"
+        )
+    else:
+        subject = f"MPIS Registration Confirmed: Case ID {c_code} ({name})"
+        body = (
+            f"Dear {contact},\n\n"
+            f"Your missing person report has been registered with MPIS.\n\n"
+            f"• Tracking / Case ID: {c_code}\n"
+            f"• Person Name: {name}\n"
+            f"• Registered At: {case_doc.get('created_at')} IST\n"
+            f"• Track Live Status: {track_url}\n\n"
+            f"Recommended Next Steps:\n"
+            f"1. Save your Case ID ({c_code}) and check live investigation milestones anytime using the tracking link above.\n"
+            f"2. Download and print the shareable Missing Person Poster with QR code (available after registration or on the Track Case page while investigation is ongoing) and share it on community WhatsApp groups.\n"
+            f"3. Keep your registered phone, WhatsApp, and email active — you will be notified immediately once an administrator verifies a match.\n\n"
+            f"Regards,\nMPIS Team (Code4Cause)"
+        )
+    return send_email(email, subject, body)
+
 def parse_coord(v, low, high):
     if v in (None, ""):
         return None
@@ -407,6 +486,7 @@ def register_case():
     case_id = next_id(d, "missing_persons")
     ts = now()
     case_code = format_code("missing_person", case_id, ts)
+    poster_token = uuid.uuid4().hex
     doc = {
         "id": case_id,
         "code": case_code,
@@ -422,6 +502,7 @@ def register_case():
         "contact_phone": phone,
         "contact_email": email,
         "preferred_language": pref_lang,
+        "poster_token": poster_token,
         "photo": photo,
         "photo_bytes": photo_bytes,
         "embedding": to_vec(emb),
@@ -431,6 +512,14 @@ def register_case():
     }
     d.missing_persons.insert_one(doc)
     log(case_id, f"Case {case_code} registered (alert language: {pref_lang.upper()})")
+    reg_email_status, reg_email_err = "not_provided", None
+    if email:
+        try:
+            reg_email_status, reg_email_err = send_registration_email(doc)
+            if reg_email_status == "sent":
+                log(case_id, "Registration confirmation email sent with tracking details")
+        except Exception as e:
+            reg_email_status, reg_email_err = "failed", str(e)
     try:
         create_matches(case_id=case_id)
     except Exception as e:
@@ -444,7 +533,16 @@ def register_case():
         if pref_lang == "hi"
         else "Case registered. Keep your Case ID to track its status."
     )
-    return jsonify({"case_id": case_code, "numeric_id": case_id, "preferred_language": pref_lang, "message": ok_msg}), 201
+    return jsonify({
+        "case_id": case_code,
+        "numeric_id": case_id,
+        "preferred_language": pref_lang,
+        "poster_token": poster_token,
+        "registration_email_status": reg_email_status,
+        "registration_email_to": _mask_email(email),
+        "registration_email_error": reg_email_err,
+        "message": ok_msg,
+    }), 201
 
 @app.post("/api/sightings")
 def report_sighting():
@@ -500,6 +598,11 @@ def report_sighting():
 def _sanitize_public_event(event_text: str) -> dict:
     txt = (event_text or "").strip()
     low = txt.lower()
+    if "registration confirmation email" in low:
+        return {
+            "label_en": "Registration confirmation & tracking details sent to registered email",
+            "label_hi": "पंजीकरण पुष्टि और केस ट्रैकिंग विवरण पंजीकृत ईमेल पर भेजा गया",
+        }
     if "registered" in low:
         return {
             "label_en": "Case registered & AI biometric index activated",
@@ -548,7 +651,10 @@ def case_status(case_ref):
     d = db()
     r = d.missing_persons.find_one(
         flt,
-        {"_id": 0, "id": 1, "code": 1, "status": 1, "created_at": 1, "updated_at": 1, "preferred_language": 1},
+        {
+            "_id": 0, "id": 1, "code": 1, "status": 1, "created_at": 1,
+            "updated_at": 1, "preferred_language": 1, "contact_phone": 1, "contact_email": 1,
+        },
     )
     if not r: return err("No case found with that ID", 404)
     hist_rows = list(d.history.find({"case_id": r["id"]}, {"_id": 0, "event": 1, "created_at": 1}).sort("id", 1))
@@ -558,7 +664,24 @@ def case_status(case_ref):
         item["created_at"] = h.get("created_at")
         timeline.append(item)
     match_count = d.matches.count_documents({"case_id": r["id"]})
+    verified_matches = list(d.matches.find({"case_id": r["id"], "status": "verified"}, {"_id": 0, "id": 1, "reviewed_at": 1}))
+    verified_mids = [vm["id"] for vm in verified_matches]
+    sent_channels = []
+    last_alert_at = None
+    if verified_mids:
+        sent_notifs = list(
+            d.notifications.find(
+                {"match_id": {"$in": verified_mids}, "status": "sent"},
+                {"_id": 0, "channel": 1, "created_at": 1},
+            ).sort("id", -1)
+        )
+        sent_channels = list(dict.fromkeys(n["channel"] for n in sent_notifs if n.get("channel")))
+        if sent_notifs:
+            last_alert_at = sent_notifs[0].get("created_at")
     status_val = r["status"]
+    is_verified = status_val == "Verified"
+    is_closed = status_val == "Closed"
+    is_ongoing = status_val in ("Active", "Under Investigation", "Probable Match Found")
     stages = {
         "registered": True,
         "scanning": True,
@@ -569,12 +692,70 @@ def case_status(case_ref):
         "id": r.get("code") or str(r["id"]),
         "numeric_id": r["id"],
         "status": status_val,
+        "is_ongoing": is_ongoing,
+        "is_verified": is_verified,
+        "is_closed": is_closed,
         "created_at": r.get("created_at") or r["updated_at"],
         "updated_at": r["updated_at"],
         "preferred_language": normalize_lang(r.get("preferred_language")),
+        "contact_hint": {
+            "phone_masked": _mask_phone(r.get("contact_phone") or ""),
+            "email_masked": _mask_email(r.get("contact_email") or ""),
+        },
+        "alert_dispatched": {
+            "sent": bool(sent_channels) or is_verified,
+            "channels": sent_channels,
+            "last_sent_at": last_alert_at or (verified_matches[0].get("reviewed_at") if verified_matches else None),
+        },
         "stages": stages,
         "timeline": timeline,
     })   # privacy-safe public timeline - no personal data or photos
+
+@app.post("/api/cases/<case_ref>/poster-data")
+def public_poster_data(case_ref):
+    """Privacy-gated endpoint: unlocks poster data & photo URL for the verified case owner."""
+    ref = clean(case_ref, 40).upper()
+    flt = {"id": int(ref)} if ref.isdigit() else {"code": ref}
+    payload = request.get_json(silent=True) or {}
+    token = clean(payload.get("token"), 80)
+    verify = clean(payload.get("verify"), 120)
+    c = db().missing_persons.find_one(flt, {"_id": 0, "embedding": 0, "photo_bytes": 0})
+    if not c:
+        return err("No case found with that ID", 404)
+    if not _verify_case_owner(c, token=token, verify=verify):
+        return err("Verification failed. Please enter the last 4 digits of your registered phone number or your registered email.", 403)
+    from urllib.parse import quote
+    code = c.get("code") or str(c["id"])
+    auth_param = f"token={quote(token, safe='')}" if token and token == c.get("poster_token") else f"verify={quote(verify, safe='')}"
+    return jsonify({
+        "ok": True,
+        "code": code,
+        "name": c.get("name"),
+        "age": c.get("age"),
+        "gender": c.get("gender"),
+        "date_missing": c.get("date_missing"),
+        "last_seen_location": c.get("last_seen_location"),
+        "marks": c.get("marks"),
+        "preferred_language": normalize_lang(c.get("preferred_language")),
+        "photo_url": f"/api/cases/{code}/poster-photo?{auth_param}",
+    })
+
+@app.get("/api/cases/<case_ref>/poster-photo")
+def public_poster_photo(case_ref):
+    """Serve missing person photo only to verified case owner for poster generation."""
+    ref = clean(case_ref, 40).upper()
+    flt = {"id": int(ref)} if ref.isdigit() else {"code": ref}
+    token = clean(request.args.get("token"), 80)
+    verify = clean(request.args.get("verify"), 120)
+    c = db().missing_persons.find_one(flt, {"_id": 0, "embedding": 0})
+    if not c:
+        return err("Not found", 404)
+    if not _verify_case_owner(c, token=token, verify=verify):
+        return err("Verification required", 403)
+    photo_bytes = _load_photo_bytes_for_doc(c)
+    if not photo_bytes:
+        return err("Image not found", 404)
+    return Response(photo_bytes, mimetype="image/jpeg")
 
 @app.get("/api/stats")
 def stats():

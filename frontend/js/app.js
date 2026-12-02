@@ -152,6 +152,27 @@ const I18N = {
     privacyTimelineNote: "For privacy protection, matched photos and third-party contact details remain restricted to authorized administrators.",
     exportPdfBtn: "📄 Export Report as PDF",
     viewMapLink: "🗺 View on Map",
+    regEmailSentBanner: "📧 A confirmation email with your Case ID, tracking link, and next steps has been sent to",
+    regNextStepsTitle: "Recommended Next Steps:",
+    regNextStep1: "Save your Case ID above to check live investigation progress anytime.",
+    regNextStep2: "Download & print the Missing Person Poster + QR Code below and share it on community WhatsApp groups.",
+    regNextStep3: "Keep your registered email and phone/WhatsApp active for instant alerts once verified.",
+    trackUnderReviewTitle: "Case Under Process — Potential Lead Under Admin Review",
+    trackUnderReviewMsg: "Your report is currently under active process. Our AI system flagged a potential sighting match and an administrator is reviewing it carefully before alerting your family.",
+    trackOngoingTitle: "Investigation Currently Under Process",
+    trackOngoingMsg: "Your case is active and under process. Our AI biometric engine is continuously comparing every new public sighting photo against your missing person report.",
+    trackVerifiedTitle: "Match Verified! Information Sent to Registered Contact",
+    trackVerifiedMsg: "A sighting match for this case has been verified by an administrator, and the information has been dispatched to your registered contact details:",
+    trackSentToEmail: "Registered Email:",
+    trackSentToPhone: "Registered Phone / WhatsApp:",
+    trackSentChannels: "Channels notified:",
+    trackClosedTitle: "Case Closed / Resolved",
+    trackClosedMsg: "This case has been marked closed / resolved by an administrator.",
+    ongoingPosterTitle: "Investigation Still Going On — Create & Print Poster + QR",
+    ongoingPosterDesc: "You can generate an updated bilingual Missing Person Poster with a scan-to-report QR code to print or share on WhatsApp while the investigation is active.",
+    posterVerifyLabel: "Enter last 4 digits of registered phone or registered email to unlock poster:",
+    posterVerifyPh: "e.g. 3393 or email@example.com",
+    posterCreateBtn: "📄 Create / Print Missing Poster + QR",
   },
   hi: {
     pageTitle: "MPIS – लापता व्यक्ति पहचान प्रणाली",
@@ -302,6 +323,27 @@ const I18N = {
     privacyTimelineNote: "गोपनीयता सुरक्षा के लिए, मिलान की गई फोटो और संपर्क विवरण केवल अधिकृत एडमिन तक सीमित रहते हैं।",
     exportPdfBtn: "📄 PDF रिपोर्ट डाउनलोड करें",
     viewMapLink: "🗺 मैप पर देखें",
+    regEmailSentBanner: "📧 आपकी केस आईडी, लाइव ट्रैकिंग लिंक और अगले कदमों की पुष्टि ईमेल पर भेज दी गई है:",
+    regNextStepsTitle: "आगे के आवश्यक कदम:",
+    regNextStep1: "लाइव जांच प्रगति देखने के लिए अपनी केस आईडी ऊपर से सुरक्षित रखें।",
+    regNextStep2: "नीचे दिए बटन से QR कोड वाला लापता पोस्टर डाउनलोड/प्रिंट करें और व्हाट्सएप ग्रुप व आसपास साझा करें।",
+    regNextStep3: "मिलान की पुष्टि होने पर तुरंत सूचना पाने के लिए अपना पंजीकृत ईमेल और फ़ोन/व्हाट्सएप सक्रिय रखें।",
+    trackUnderReviewTitle: "केस प्रक्रियाधीन है — संभावित मिलान एडमिन समीक्षा में है",
+    trackUnderReviewMsg: "आपकी रिपोर्ट सक्रिय प्रक्रिया में है। हमारी AI प्रणाली ने एक संभावित संकेत पाया है और परिवार को सूचित करने से पहले एडमिन द्वारा इसकी जांच की जा रही है।",
+    trackOngoingTitle: "जांच अभी प्रक्रियाधीन है (Under Process)",
+    trackOngoingMsg: "आपका केस सक्रिय है और जांच चल रही है। हमारी AI फेस-मैचिंग प्रणाली हर नई रिपोर्ट की फोटो का मिलान आपके केस से लगातार कर रही है।",
+    trackVerifiedTitle: "मिलान सत्यापित! सूचना पंजीकृत ईमेल और नंबर पर भेज दी गई है",
+    trackVerifiedMsg: "इस केस के लिए एक मिलान एडमिन द्वारा सत्यापित किया जा चुका है और पूरी जानकारी आपके पंजीकृत संपर्क विवरण पर भेज दी गई है:",
+    trackSentToEmail: "पंजीकृत ईमेल:",
+    trackSentToPhone: "पंजीकृत फ़ोन / व्हाट्सएप:",
+    trackSentChannels: "सूचना के माध्यम:",
+    trackClosedTitle: "केस बंद / निस्तारित",
+    trackClosedMsg: "इस केस को एडमिन द्वारा निस्तारित / बंद के रूप में चिह्नित किया गया है।",
+    ongoingPosterTitle: "जांच अभी जारी है — लापता पोस्टर और QR कोड बनाएं",
+    ongoingPosterDesc: "जब तक जांच चल रही है, आप प्रिंट करने या व्हाट्सएप पर साझा करने के लिए QR कोड वाला लापता व्यक्ति पोस्टर बना सकते हैं।",
+    posterVerifyLabel: "पोस्टर बनाने के लिए पंजीकृत फ़ोन के अंतिम 4 अंक या पंजीकृत ईमेल दर्ज करें:",
+    posterVerifyPh: "जैसे: 3393 या email@example.com",
+    posterCreateBtn: "📄 लापता पोस्टर और QR बनाएं / प्रिंट करें",
   }
 };
 
@@ -684,11 +726,30 @@ function registerPage(){
   }, true);
 
   submitForm(formEl, "/cases", r => {
+    if (r.poster_token) {
+      try {
+        const saved = JSON.parse(localStorage.getItem("mpis_poster_tokens") || "{}");
+        saved[r.case_id] = r.poster_token;
+        localStorage.setItem("mpis_poster_tokens", JSON.stringify(saved));
+      } catch(e) {}
+    }
     const posterData = { ...(draftCase || {}), code: r.case_id, case_id: r.case_id };
     const pLang = posterData.preferred_language || lang;
+    const emailNotice = r.registration_email_status === "sent" && r.registration_email_to
+      ? `<div class="notice" style="margin:12px 0">${esc(t("regEmailSentBanner"))} <strong>${esc(r.registration_email_to)}</strong></div>`
+      : "";
     $app.innerHTML = `<div class="wrap narrow"><div class="success"><p>${esc(t("regSuccessTitle"))}</p>
       <div class="big">${esc(t("caseIdLabel"))} ${esc(r.case_id)}</div>
       <p>${esc(t("regSuccessText"))} <a href="#/track?id=${encodeURIComponent(r.case_id)}">${esc(t("trackCaseBtn"))}</a></p>
+      ${emailNotice}
+      <div class="notice" style="margin:12px 0">
+        <strong>${esc(t("regNextStepsTitle"))}</strong>
+        <ol style="margin:6px 0 0;padding-left:20px">
+          <li>${esc(t("regNextStep1"))}</li>
+          <li>${esc(t("regNextStep2"))}</li>
+          <li>${esc(t("regNextStep3"))}</li>
+        </ol>
+      </div>
       <div class="actions" style="justify-content:flex-start;margin-top:14px">
         <button class="btn small" type="button" id="open-poster-page">${esc(t("posterBtn"))}</button>
       </div>
@@ -698,7 +759,9 @@ function registerPage(){
       t("regSuccessTitle"),
       t("regSuccessModalLabel"),
       r.case_id,
-      t("regSuccessModalBody"),
+      r.registration_email_status === "sent" && r.registration_email_to
+        ? `${t("regSuccessModalBody")} ${t("regEmailSentBanner")} ${r.registration_email_to}`
+        : t("regSuccessModalBody"),
       `<button class="btn ok small" type="button" id="modal-poster-btn">${esc(t("posterBtn"))}</button><a class="btn ghost small" href="#/track?id=${encodeURIComponent(r.case_id)}">${esc(t("trackCaseBtn"))}</a>`
     );
     const mpBtn = document.getElementById("modal-poster-btn");
@@ -782,6 +845,49 @@ function trackPage(params){
         [4, t("stepVerified"), !!st.resolved],
       ];
       const tl = r.timeline || [];
+      let statusSummaryHtml = "";
+      if (r.is_verified) {
+        const ch = r.contact_hint || {};
+        const ad = r.alert_dispatched || {};
+        const channelsText = (ad.channels && ad.channels.length) ? ad.channels.join(", ") : "WhatsApp / Email";
+        statusSummaryHtml = `<div class="success" style="margin:14px 0">
+          <strong>✓ ${esc(t("trackVerifiedTitle"))}</strong>
+          <p style="margin:6px 0 8px">${esc(t("trackVerifiedMsg"))}</p>
+          <div class="facts" style="color:var(--ink)">
+            ${ch.email_masked ? `<div><strong>${esc(t("trackSentToEmail"))}</strong> ${esc(ch.email_masked)}</div>` : ""}
+            ${ch.phone_masked ? `<div><strong>${esc(t("trackSentToPhone"))}</strong> ${esc(ch.phone_masked)}</div>` : ""}
+            <div><strong>${esc(t("trackSentChannels"))}</strong> ${esc(channelsText)}${ad.last_sent_at ? ` · <small>${esc(ad.last_sent_at)}</small>` : ""}</div>
+          </div>
+        </div>`;
+      } else if (r.is_closed) {
+        statusSummaryHtml = `<div class="notice" style="margin:14px 0">
+          <strong>${esc(t("trackClosedTitle"))}</strong>
+          <p style="margin:6px 0 0">${esc(t("trackClosedMsg"))}</p>
+        </div>`;
+      } else if (r.status === "Probable Match Found") {
+        statusSummaryHtml = `<div class="notice" style="margin:14px 0;border-left-color:var(--accent);background:rgba(232,116,59,.10)">
+          <strong>${esc(t("trackUnderReviewTitle"))}</strong>
+          <p style="margin:6px 0 0">${esc(t("trackUnderReviewMsg"))}</p>
+        </div>`;
+      } else {
+        statusSummaryHtml = `<div class="notice" style="margin:14px 0">
+          <strong>${esc(t("trackOngoingTitle"))}</strong>
+          <p style="margin:6px 0 0">${esc(t("trackOngoingMsg"))}</p>
+        </div>`;
+      }
+
+      let savedToken = "";
+      try { savedToken = (JSON.parse(localStorage.getItem("mpis_poster_tokens") || "{}"))[r.id] || ""; } catch(e) {}
+
+      const ongoingPosterHtml = r.is_ongoing ? `
+        <div class="card" style="margin:16px 0;background:var(--bg);box-shadow:none">
+          <h3 style="margin-bottom:6px">${esc(t("ongoingPosterTitle"))}</h3>
+          <p style="margin:0 0 10px;font-size:.92rem;color:var(--muted)">${esc(t("ongoingPosterDesc"))}</p>
+          ${savedToken ? "" : `<label style="margin-bottom:8px">${esc(t("posterVerifyLabel"))}<input type="text" id="poster-verify-input" placeholder="${esc(t("posterVerifyPh"))}"></label>`}
+          <div class="error" id="poster-unlock-err" style="font-size:.86rem"></div>
+          <button type="button" class="btn ok small" id="track-poster-btn">${esc(t("posterCreateBtn"))}</button>
+        </div>` : "";
+
       out.innerHTML = `
         <div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
@@ -789,6 +895,7 @@ function trackPage(params){
             <button type="button" class="btn ghost small" id="refresh-live">${esc(t("refreshStatusBtn"))}</button>
           </div>
           <small style="color:var(--muted)">${esc(t("trackLastUpdated"))} ${esc(r.updated_at)}</small>
+          ${statusSummaryHtml}
           <div class="stepper">
             ${steps.map(([num, label, done]) => `
               <div class="step-item ${done ? "done" : ""}">
@@ -797,6 +904,7 @@ function trackPage(params){
               </div>
             `).join("")}
           </div>
+          ${ongoingPosterHtml}
           <h3 style="margin:14px 0 8px">${esc(t("liveTimelineHeading"))}</h3>
           ${tl.length ? `<ul class="timeline">${tl.map(h => {
             const label = lang === "hi" ? (h.label_hi || h.label_en) : h.label_en;
@@ -806,6 +914,27 @@ function trackPage(params){
         </div>`;
       const refBtn = document.getElementById("refresh-live");
       if (refBtn) refBtn.onclick = fetchStatus;
+      const posterBtnEl = document.getElementById("track-poster-btn");
+      if (posterBtnEl) {
+        posterBtnEl.onclick = async () => {
+          const vErr = document.getElementById("poster-unlock-err");
+          const vInp = document.getElementById("poster-verify-input");
+          const verifyVal = vInp ? vInp.value.trim() : "";
+          vErr.textContent = "";
+          if (!savedToken && !verifyVal) {
+            vErr.textContent = t("posterVerifyLabel");
+            return;
+          }
+          posterBtnEl.disabled = true;
+          try {
+            const pdata = await postJSON(`/cases/${encodeURIComponent(r.id)}/poster-data`, { token: savedToken, verify: verifyVal });
+            openPosterModal({ ...pdata, photoSrc: pdata.photo_url }, pdata.preferred_language || lang);
+          } catch (ex) {
+            vErr.textContent = ex.message;
+          }
+          posterBtnEl.disabled = false;
+        };
+      }
     }catch(ex){ out.innerHTML = ""; er.textContent = ex.message; }
   };
 
