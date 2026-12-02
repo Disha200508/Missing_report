@@ -116,14 +116,17 @@ def _twilio_whatsapp_send(to_num: str, body: str) -> tuple[str, str | None]:
                     from_=sender,
                     to=dest,
                 )
-                return "sent", None
+                return (
+                    "sent",
+                    f"Sent via template fallback (24h window expired; send 'join twilio-trail' to {display_sender} for full custom text)",
+                )
             raise freeform_exc
     except Exception as exc:
         err_msg = str(exc)
-        if "ContentSid" in err_msg or "63016" in err_msg or "outside the allowed window" in err_msg:
+        if any(k in err_msg for k in ("63015", "63016", "ContentSid", "outside the allowed window", "Sandbox")):
             err_msg += (
-                f" (To receive full personalized messages on WhatsApp, first send 'join <sandbox-keyword>' "
-                f"from WhatsApp {to_num} to {display_sender} to open the 24hr session.)"
+                f" (Sandbox session expired or not joined: send 'join twilio-trail' "
+                f"from WhatsApp {to_num} to {display_sender}, or use 'Open in WhatsApp' in the modal.)"
             )
         return "failed", err_msg
 
