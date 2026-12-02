@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, postJSON, imageUrl } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
 import ImageModal from "../../components/ImageModal.jsx";
+import AlertModal from "../../components/AlertModal.jsx";
 import Login from "./Login.jsx";
 
 export default function MatchReport() {
@@ -13,6 +14,7 @@ export default function MatchReport() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [zoomImg, setZoomImg] = useState(null);
+  const [alertMode, setAlertMode] = useState(null);
 
   const loadReport = () =>
     api(`/admin/matches/${matchId}`).then(setData).catch((e) => setError(e.message));
@@ -25,7 +27,10 @@ export default function MatchReport() {
   }, [matchId]);
 
   async function act(action) {
-    if (action === "verify" && !window.confirm("Confirm these are the same person and notify the family?")) return;
+    if (action === "verify" || action === "notify") {
+      setAlertMode(action);
+      return;
+    }
     if (action === "reject" && !window.confirm("Mark this match as NOT the same person?")) return;
     setBusy(true);
     try {
@@ -70,7 +75,7 @@ export default function MatchReport() {
           {m.status !== "verified" ? (
             <button className="btn ok small" disabled={busy} onClick={() => act("verify")}>✓ Verify &amp; notify family</button>
           ) : (
-            <button className="btn small" disabled={busy} onClick={() => act("notify")}>↻ Resend SMS / Email alert</button>
+            <button className="btn small" disabled={busy} onClick={() => act("notify")}>↻ Send personalized WhatsApp / Email alert</button>
           )}
           {m.status !== "rejected" && <button className="btn bad small" disabled={busy} onClick={() => act("reject")}>✕ Mark as not the same person</button>}
           {m.status !== "pending" && <button className="btn ghost small" disabled={busy} onClick={() => act("reopen")}>↺ Reopen for review</button>}
@@ -167,6 +172,23 @@ export default function MatchReport() {
           src={zoomImg.src}
           caption={zoomImg.caption}
           onClose={() => setZoomImg(null)}
+        />
+      )}
+      {alertMode && c && (
+        <AlertModal
+          title={alertMode === "verify" ? "Verify Match & Personalize Family Alert" : "Personalize WhatsApp / Email Alert"}
+          submitLabel={alertMode === "verify" ? "✓ Verify & Send Alert" : "↻ Send Alert Now"}
+          contactName={c.contact_name || "Family"}
+          phone={c.contact_phone}
+          email={c.contact_email}
+          defaultMessage={`Dear ${c.contact_name || "Family"}, MPIS Update: A possible sighting of ${c.name || "the missing person"} (${c.code || `#${c.id}`}) has been verified near ${(s && s.location) || c.last_seen_location || "the reported area"}. An officer will contact you shortly. Track case: https://missing-report.onrender.com/#/track`}
+          onClose={() => setAlertMode(null)}
+          onSend={async (msg) => {
+            const res = await postJSON(`/admin/matches/${matchId}/${alertMode}`, { message: msg });
+            const summary = (res.results || []).map((r) => `${r.channel}: ${r.status}`).join(" · ");
+            toast(summary ? `Updated (${summary})` : "Report updated");
+            await loadReport();
+          }}
         />
       )}
     </div>

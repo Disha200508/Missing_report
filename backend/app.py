@@ -27,7 +27,13 @@ except ImportError:
     pass
 
 from mongo_store import get_mongo_db, init_mongo, next_id, clean_doc, format_code
-from notifier import send_sms, send_email
+from notifier import (
+    send_sms,
+    send_whatsapp,
+    send_email,
+    is_twilio_whatsapp_configured,
+    is_fast2sms_configured,
+)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(HERE, "uploads")
@@ -197,16 +203,26 @@ def embed_photo(photo_ref):
         raise RuntimeError(f"Face processing error: {e}")
 
 def notify(match_id, case_doc, message, subject=None):
-    """Send SMS (Twilio) and Email (SMTP) alerts and record delivery status in MongoDB."""
+    """Send WhatsApp / SMS and Email alerts and record delivery status in MongoDB."""
     d = db()
     c_code = case_doc.get("code") or f"#{case_doc['id']}"
     mail_subject = subject or f"MPIS Alert: Verified match for case {c_code} ({case_doc.get('name', '')})"
     targets = []
-    if case_doc.get("contact_phone"): targets.append(("SMS", case_doc["contact_phone"]))
-    if case_doc.get("contact_email"): targets.append(("Email", case_doc["contact_email"]))
+    phone = case_doc.get("contact_phone")
+    if phone:
+        wa_ready = is_twilio_whatsapp_configured()
+        sms_ready = is_fast2sms_configured()
+        if wa_ready:
+            targets.append(("WhatsApp", phone))
+        if sms_ready or not wa_ready:
+            targets.append(("SMS", phone))
+    if case_doc.get("contact_email"):
+        targets.append(("Email", case_doc["contact_email"]))
     results = []
     for channel, recipient in targets:
-        if channel == "SMS":
+        if channel == "WhatsApp":
+            status, error = send_whatsapp(recipient, message)
+        elif channel == "SMS":
             status, error = send_sms(recipient, message)
         else:
             status, error = send_email(recipient, mail_subject, message)
@@ -565,6 +581,7 @@ def admin_matches():
             "created_at": m["created_at"], "reviewed_by": m.get("reviewed_by"), "reviewed_at": m.get("reviewed_at"),
             "case_id": c["id"], "case_code": c.get("code") or f"#{c['id']}", "name": c["name"], "age": c.get("age"), "gender": c.get("gender"),
             "last_seen_location": c.get("last_seen_location"), "case_photo": c["photo"],
+            "contact_name": c.get("contact_name"), "contact_phone": c.get("contact_phone"), "contact_email": c.get("contact_email"),
             "sighting_id": s["id"], "sighting_code": s.get("code") or f"#{s['id']}", "sighting_location": s["location"], "description": s.get("description"),
             "seen_at": s["created_at"], "sighting_photo": s["photo"],
         })
@@ -610,6 +627,7 @@ def review_match(mid, action):
     c_code = case.get("code") or f"#{case['id']}"
     s_code = (sight or {}).get("code") or f"#{m['sighting_id']}"
     ts = now()
+    results = []
     if action == "verify":
         was_verified = (m["status"] == "verified")
         d.matches.update_one({"id": mid}, {"$set": {"status": "verified", "reviewed_by": session["user"], "reviewed_at": ts}})
@@ -617,7 +635,7 @@ def review_match(mid, action):
         log(case["id"], f"Match with sighting {s_code} VERIFIED", session["user"])
         if not was_verified:
             msg = make_alert_message(case, sight, custom_msg)
-            notify(mid, case, msg)
+            results = notify(mid, case, msg)
     elif action == "reject":
         d.matches.update_one({"id": mid}, {"$set": {"status": "rejected", "reviewed_by": session["user"], "reviewed_at": ts}})
         log(case["id"], f"Match with sighting {s_code} rejected", session["user"])
@@ -633,7 +651,7 @@ def review_match(mid, action):
         if not has_verified and case["status"] in ("Active", "Verified"):
             d.missing_persons.update_one({"id": case["id"]}, {"$set": {"status": "Probable Match Found", "updated_at": ts}})
     save_record_json("case", case["id"], d.missing_persons.find_one({"id": case["id"]}))
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "results": results})
 
 @app.post("/api/admin/matches/<int:mid>/notify")
 @admin_required

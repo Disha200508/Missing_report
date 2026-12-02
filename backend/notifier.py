@@ -1,5 +1,5 @@
 """
-Delivery helpers for SMS (Twilio) and Email (SMTP) alerts.
+Delivery helpers for WhatsApp / SMS (Twilio, Fast2SMS) and Email (Resend, SendGrid, SMTP) alerts.
 All credentials are read from environment variables (or backend/.env).
 """
 import os
@@ -8,6 +8,28 @@ import json
 import datetime
 import smtplib
 from email.message import EmailMessage
+
+try:
+    from zoneinfo import ZoneInfo
+    IST = ZoneInfo("Asia/Kolkata")
+except Exception:
+    IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+
+
+def _ist_now():
+    return datetime.datetime.now(IST)
+
+
+def is_twilio_whatsapp_configured() -> bool:
+    sid = os.environ.get("TWILIO_SID", "").strip()
+    token = os.environ.get("TWILIO_TOKEN", "").strip()
+    from_num = os.environ.get("TWILIO_FROM", "").strip()
+    flag = os.environ.get("TWILIO_WHATSAPP", "").lower() in ("1", "true")
+    return bool(sid and token and from_num and (from_num.startswith("whatsapp:") or flag))
+
+
+def is_fast2sms_configured() -> bool:
+    return bool(os.environ.get("FAST2SMS_API_KEY", "").strip())
 
 
 def normalize_phone(raw: str, default_country: str | None = None) -> str:
@@ -56,9 +78,67 @@ def send_sms_via_fast2sms(phone: str, body: str) -> tuple[str, str | None] | Non
         return "failed", f"Fast2SMS error: {exc}"
 
 
+def _twilio_whatsapp_send(to_num: str, body: str) -> tuple[str, str | None]:
+    """Send a personalized WhatsApp message via Twilio.
+    Tries full freeform personalized body first (works inside 24h sandbox/session window),
+    and falls back to TWILIO_CONTENT_SID template only if outside the 24h session window.
+    """
+    sid = os.environ.get("TWILIO_SID", "").strip()
+    token = os.environ.get("TWILIO_TOKEN", "").strip()
+    from_num = os.environ.get("TWILIO_FROM", "").strip()
+    content_sid = os.environ.get("TWILIO_CONTENT_SID", "").strip()
+
+    if not (sid and token and from_num):
+        return "not_configured", "Set TWILIO_SID, TWILIO_TOKEN, and TWILIO_FROM to send WhatsApp alerts."
+
+    dest = to_num if to_num.startswith("whatsapp:") else f"whatsapp:{to_num}"
+    sender = from_num if from_num.startswith("whatsapp:") else f"whatsapp:{from_num}"
+    display_sender = sender.replace("whatsapp:", "")
+
+    try:
+        from twilio.rest import Client
+        client = Client(sid, token)
+        try:
+            # 1. Try direct personalized freeform message first (no template wrapper or truncation)
+            client.messages.create(body=body, from_=sender, to=dest)
+            return "sent", None
+        except Exception as freeform_exc:
+            freeform_err = str(freeform_exc)
+            needs_template = any(
+                k in freeform_err
+                for k in ("ContentSid", "63016", "outside the allowed window", "session", "template")
+            )
+            if needs_template and content_sid:
+                date_str = _ist_now().strftime("%b %d")
+                client.messages.create(
+                    content_sid=content_sid,
+                    content_variables=json.dumps({"1": date_str, "2": body[:200]}),
+                    from_=sender,
+                    to=dest,
+                )
+                return "sent", None
+            raise freeform_exc
+    except Exception as exc:
+        err_msg = str(exc)
+        if "ContentSid" in err_msg or "63016" in err_msg or "outside the allowed window" in err_msg:
+            err_msg += (
+                f" (To receive full personalized messages on WhatsApp, first send 'join <sandbox-keyword>' "
+                f"from WhatsApp {to_num} to {display_sender} to open the 24hr session.)"
+            )
+        return "failed", err_msg
+
+
+def send_whatsapp(phone: str, body: str) -> tuple[str, str | None]:
+    """Send personalized WhatsApp alert via Twilio."""
+    to_num = normalize_phone(phone)
+    if not to_num:
+        return "failed", "Invalid phone number."
+    return _twilio_whatsapp_send(to_num, body)
+
+
 def send_sms(phone: str, body: str) -> tuple[str, str | None]:
     """Send SMS / WhatsApp alert. Supports Fast2SMS (India) and Twilio."""
-    # Fast2SMS check (simplest direct SMS to Indian mobile numbers)
+    # Fast2SMS check (direct SMS to Indian mobile numbers)
     fast2sms_res = send_sms_via_fast2sms(phone, body)
     if fast2sms_res is not None:
         return fast2sms_res
@@ -66,41 +146,26 @@ def send_sms(phone: str, body: str) -> tuple[str, str | None]:
     sid = os.environ.get("TWILIO_SID", "").strip()
     token = os.environ.get("TWILIO_TOKEN", "").strip()
     from_num = os.environ.get("TWILIO_FROM", "").strip()
-    content_sid = os.environ.get("TWILIO_CONTENT_SID", "").strip()
 
     if not (sid and token and from_num):
-        return "not_configured", "Set TWILIO_SID, TWILIO_TOKEN, and TWILIO_FROM (or FAST2SMS_API_KEY) to send SMS."
+        return "not_configured", "Set TWILIO_SID, TWILIO_TOKEN, and TWILIO_FROM (or FAST2SMS_API_KEY) to send SMS/WhatsApp."
 
     to_num = normalize_phone(phone)
     if not to_num:
         return "failed", "Invalid phone number."
 
-    is_whatsapp = from_num.startswith("whatsapp:") or os.environ.get("TWILIO_WHATSAPP", "").lower() in ("1", "true")
-    dest = f"whatsapp:{to_num}" if (is_whatsapp and not to_num.startswith("whatsapp:")) else to_num
-    sender = from_num if from_num.startswith("whatsapp:") else (f"whatsapp:{from_num}" if is_whatsapp else from_num)
+    if is_twilio_whatsapp_configured():
+        return _twilio_whatsapp_send(to_num, body)
 
     try:
         from twilio.rest import Client
         client = Client(sid, token)
-
-        if is_whatsapp and content_sid:
-            date_str = datetime.datetime.now().strftime("%b %d")
-            client.messages.create(
-                content_sid=content_sid,
-                content_variables=json.dumps({"1": date_str, "2": body[:200]}),
-                from_=sender,
-                to=dest,
-            )
-        else:
-            client.messages.create(body=body, from_=sender, to=dest)
-
+        client.messages.create(body=body, from_=from_num, to=to_num)
         return "sent", None
     except Exception as exc:
         err_msg = str(exc)
-        if "ContentSid Required" in err_msg:
-            err_msg += " (Twilio requires you to first send 'join <keyword>' from your WhatsApp to +14155238886 to open the 24hr session, or use FAST2SMS_API_KEY for direct SMS)."
-        elif "Invalid template name" in err_msg or "predefined SMS templates" in err_msg:
-            err_msg += " (India TRAI DLT blocks custom text on trial SMS. Use FAST2SMS_API_KEY from fast2sms.com for direct Indian SMS)."
+        if "Invalid template name" in err_msg or "predefined SMS templates" in err_msg:
+            err_msg += " (India TRAI DLT blocks custom text on trial SMS. Use WhatsApp Sandbox or FAST2SMS_API_KEY from fast2sms.com)."
         return "failed", err_msg
 
 

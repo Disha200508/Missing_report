@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, postJSON, imageUrl } from "../../api.js";
 import { useToast } from "../../components/Toast.jsx";
 import ImageModal from "../../components/ImageModal.jsx";
+import AlertModal from "../../components/AlertModal.jsx";
 
 export default function MatchesPane({ onChange }) {
   const toast = useToast();
@@ -10,16 +11,28 @@ export default function MatchesPane({ onChange }) {
   const [rows, setRows] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [zoomImg, setZoomImg] = useState(null);
+  const [alertTarget, setAlertTarget] = useState(null);
 
   const load = () => api("/admin/matches?status=" + status).then(setRows);
   useEffect(() => { setRows(null); load(); }, [status]);
 
   async function review(m, action) {
-    if (action === "verify" && !window.confirm("Confirm these are the same person? The family will be notified.")) return;
+    if (action === "verify") {
+      const contactName = m.contact_name || "Family";
+      const personName = m.name || "the missing person";
+      const caseCode = m.case_code || `#${m.case_id}`;
+      const loc = m.sighting_location || m.last_seen_location || "the reported area";
+      setAlertTarget({
+        match: m,
+        contactName,
+        defaultMessage: `Dear ${contactName}, MPIS Update: A possible sighting of ${personName} (${caseCode}) has been verified near ${loc}. An officer will contact you shortly. Track case: https://missing-report.onrender.com/#/track`,
+      });
+      return;
+    }
     setBusyId(m.id);
     try {
       await postJSON(`/admin/matches/${m.id}/${action}`);
-      toast(action === "verify" ? "Verified. Family notified." : "Match rejected");
+      toast("Match rejected");
       await load(); onChange();
     } catch (ex) { toast(ex.message); }
     setBusyId(null);
@@ -90,6 +103,24 @@ export default function MatchesPane({ onChange }) {
           src={zoomImg.src}
           caption={zoomImg.caption}
           onClose={() => setZoomImg(null)}
+        />
+      )}
+      {alertTarget && (
+        <AlertModal
+          title="Verify Match & Personalize Family Alert"
+          submitLabel="✓ Verify & Send Alert"
+          contactName={alertTarget.contactName}
+          phone={alertTarget.match.contact_phone}
+          email={alertTarget.match.contact_email}
+          defaultMessage={alertTarget.defaultMessage}
+          onClose={() => setAlertTarget(null)}
+          onSend={async (msg) => {
+            const res = await postJSON(`/admin/matches/${alertTarget.match.id}/verify`, { message: msg });
+            const summary = (res.results || []).map((r) => `${r.channel}: ${r.status}`).join(" · ");
+            toast(summary ? `Verified (${summary})` : "Verified. Family notified.");
+            await load();
+            onChange();
+          }}
         />
       )}
     </>

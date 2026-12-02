@@ -147,6 +147,78 @@ function showReportModal(title, idLabel, idValue, message, extraLinkHtml = ""){
   m.querySelectorAll("a").forEach(a => a.onclick = close);
 }
 
+function waDigits(phone){
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.length === 10) return "91" + digits;
+  if (digits.length === 11 && digits.startsWith("0")) return "91" + digits.slice(1);
+  return digits;
+}
+
+function openAlertModal({ title, submitLabel, contactName, phone, email, defaultMessage, onSend }){
+  const existing = document.getElementById("alert-compose-modal");
+  if (existing) existing.remove();
+  const digits = waDigits(phone);
+  const m = document.createElement("div");
+  m.id = "alert-compose-modal";
+  m.className = "modal";
+  m.innerHTML = `<div class="box" style="max-width:540px">
+    <h2 style="margin-bottom:8px">${esc(title)}</h2>
+    <div class="facts" style="margin-bottom:12px">
+      <strong>To:</strong> ${esc(contactName || "Family")}
+      ${phone ? ` · <strong>WhatsApp / Phone:</strong> ${esc(phone)}` : ""}
+      ${email ? ` · <strong>Email:</strong> ${esc(email)}` : ""}
+    </div>
+    <label>Personalized WhatsApp &amp; Email Message
+      <textarea id="custom-alert-msg" rows="5" maxlength="800" style="margin-top:4px">${esc(defaultMessage)}</textarea>
+    </label>
+    <div class="notice" style="margin-top:10px;font-size:.84rem">
+      Edit the message above as needed. Automated WhatsApp sends your full text when a 24-hour Twilio WhatsApp session is active, or click <strong>Open in WhatsApp</strong> to send directly from your own WhatsApp.
+    </div>
+    <div class="error" id="alert-modal-err" style="margin-top:8px"></div>
+    <div class="actions" style="justify-content:flex-end;margin-top:14px">
+      <button class="btn ghost small" type="button" id="cancel-alert-modal">Cancel</button>
+      ${digits ? `<a class="btn ghost small" id="wa-direct-link" target="_blank" rel="noopener noreferrer">💬 Open in WhatsApp</a>` : ""}
+      <button class="btn ok small" type="button" id="send-alert-modal">${esc(submitLabel)}</button>
+    </div>
+  </div>`;
+  document.body.appendChild(m);
+
+  const ta = m.querySelector("#custom-alert-msg");
+  const waLink = m.querySelector("#wa-direct-link");
+  const sendBtn = m.querySelector("#send-alert-modal");
+  const errEl = m.querySelector("#alert-modal-err");
+  const close = () => m.remove();
+
+  const updateWaHref = () => {
+    if (waLink && digits) {
+      waLink.href = `https://wa.me/${digits}?text=${encodeURIComponent(ta.value.trim())}`;
+    }
+  };
+  updateWaHref();
+  ta.addEventListener("input", updateWaHref);
+
+  m.onclick = e => { if (e.target === m) close(); };
+  m.querySelector("#cancel-alert-modal").onclick = close;
+
+  sendBtn.onclick = async () => {
+    const msg = ta.value.trim();
+    if (!msg) { errEl.textContent = "Please enter a message before sending."; return; }
+    errEl.textContent = "";
+    sendBtn.disabled = true;
+    const oldText = sendBtn.textContent;
+    sendBtn.textContent = "Sending…";
+    try {
+      await onSend(msg);
+      close();
+    } catch (ex) {
+      errEl.textContent = ex.message || "Failed to send alert";
+      sendBtn.disabled = false;
+      sendBtn.textContent = oldText;
+    }
+  };
+}
+
 /* ------------------------------------------------ register missing */
 function registerPage(){
   $app.innerHTML = `<div class="wrap narrow"><h1>Report a missing person</h1>
@@ -323,8 +395,31 @@ async function matchesPane(p){
           <a class="btn ghost small" href="#/admin/report/${m.id}">View full report</a></div>`
           : `<p class="facts" style="text-align:center">Reviewed by ${esc(m.reviewed_by)} on ${esc(m.reviewed_at)} · <a href="#/admin/report/${m.id}">View full report</a></p>`}
       </div>`;}).join("");
+    const rowMap = Object.fromEntries(rows.map(r => [String(r.id), r]));
     list.querySelectorAll("[data-a]").forEach(b => b.onclick = async () => {
-      if (b.dataset.a==="verify" && !confirm("Confirm these are the same person? The family will be notified.")) return;
+      const m = rowMap[b.dataset.id];
+      if (b.dataset.a === "verify") {
+        const contactName = (m && m.contact_name) ? m.contact_name : "Family";
+        const personName = (m && m.name) ? m.name : "the missing person";
+        const caseCode = (m && (m.case_code || "#" + m.case_id)) || "Case";
+        const loc = (m && (m.sighting_location || m.last_seen_location)) || "the reported area";
+        const defaultMsg = `Dear ${contactName}, MPIS Update: A possible sighting of ${personName} (${caseCode}) has been verified near ${loc}. An officer will contact you shortly. Track case: https://missing-report.onrender.com/#/track`;
+        openAlertModal({
+          title: "Verify Match & Personalize Family Alert",
+          submitLabel: "✓ Verify & Send Alert",
+          contactName,
+          phone: m && m.contact_phone,
+          email: m && m.contact_email,
+          defaultMessage: defaultMsg,
+          onSend: async (msg) => {
+            const res = await postJSON(`/admin/matches/${b.dataset.id}/verify`, { message: msg });
+            const summary = (res.results || []).map(r => `${r.channel}: ${r.status}`).join(" · ");
+            toast(summary ? `Verified (${summary})` : "Verified & alert sent");
+            dashboard(currentUser);
+          },
+        });
+        return;
+      }
       b.disabled = true;
       try{ await postJSON(`/admin/matches/${b.dataset.id}/${b.dataset.a}`); toast("Done"); dashboard(currentUser); }
       catch(ex){ toast(ex.message); b.disabled = false; }
@@ -422,7 +517,7 @@ async function reportDetailPage(matchId){
           <div class="score ${lvl}"><b>${m.score}%</b>match<br><span class="pill ${esc(m.status)}">${esc(m.status)}</span></div>
         </div>
         <div class="actions" style="justify-content:flex-start;margin-top:16px">
-          ${m.status !== "verified" ? `<button class="btn ok small" data-act="verify">✓ Verify &amp; notify family</button>` : `<button class="btn small" data-act="notify">↻ Resend SMS / Email alert</button>`}
+          ${m.status !== "verified" ? `<button class="btn ok small" data-act="verify">✓ Verify &amp; notify family</button>` : `<button class="btn small" data-act="notify">↻ Send personalized WhatsApp / Email alert</button>`}
           ${m.status !== "rejected" ? `<button class="btn bad small" data-act="reject">✕ Mark as not the same person</button>` : ""}
           ${m.status !== "pending" ? `<button class="btn ghost small" data-act="reopen">↺ Reopen for review</button>` : ""}
         </div>
@@ -488,23 +583,32 @@ async function reportDetailPage(matchId){
     document.getElementById("back-alerts").onclick = () => { tab = "alerts"; };
     $app.querySelectorAll("[data-act]").forEach(btn => btn.onclick = async () => {
       const act = btn.dataset.act;
-      let bodyPayload = {};
       if (act === "verify" || act === "notify") {
         const contactName = (c && c.contact_name) ? c.contact_name : "Family";
         const personName = (c && c.name) ? c.name : "the missing person";
         const caseCode = (c && (c.code || "#" + c.id)) || "Case";
         const loc = (s && s.location) || (c && c.last_seen_location) || "the reported area";
-        const defaultMsg = `Dear ${contactName}, MPIS Update: A possible sighting of ${personName} (${caseCode}) has been verified near ${loc}. An officer will contact you shortly.`;
-        const promptLabel = act === "verify" ? "Personalize WhatsApp / Email alert to family before verifying:" : "Personalize WhatsApp / Email alert to family:";
-        const customMsg = prompt(promptLabel, defaultMsg);
-        if (customMsg === null) return; // User cancelled
-        bodyPayload = { message: customMsg.trim() };
-      } else if (act === "reject") {
-        if (!confirm("Mark this match as NOT the same person?")) return;
+        const defaultMsg = `Dear ${contactName}, MPIS Update: A possible sighting of ${personName} (${caseCode}) has been verified near ${loc}. An officer will contact you shortly. Track case: https://missing-report.onrender.com/#/track`;
+        openAlertModal({
+          title: act === "verify" ? "Verify Match & Personalize Family Alert" : "Personalize WhatsApp / Email Alert",
+          submitLabel: act === "verify" ? "✓ Verify & Send Alert" : "↻ Send Alert Now",
+          contactName,
+          phone: c && c.contact_phone,
+          email: c && c.contact_email,
+          defaultMessage: defaultMsg,
+          onSend: async (msg) => {
+            const res = await postJSON(`/admin/matches/${matchId}/${act}`, { message: msg });
+            const summary = (res.results || []).map(r => `${r.channel}: ${r.status}`).join(" · ");
+            toast(summary ? `Updated (${summary})` : "Report updated");
+            reportDetailPage(matchId);
+          },
+        });
+        return;
       }
+      if (act === "reject" && !confirm("Mark this match as NOT the same person?")) return;
       btn.disabled = true;
       try{
-        await postJSON(`/admin/matches/${matchId}/${act}`, bodyPayload);
+        await postJSON(`/admin/matches/${matchId}/${act}`, {});
         toast("Report updated");
         reportDetailPage(matchId);
       }catch(ex){ toast(ex.message); btn.disabled = false; }
