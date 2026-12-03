@@ -1,0 +1,8 @@
+﻿# Dataset, checkpoints, personal uploads, and outputs
+data/
+outputs/
+upload/*
+!upload/.gitkeep
+external/HRFAE/logs/001/checkpoint
+__pycache__/
+*.py[cod]

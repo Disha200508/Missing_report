@@ -1,0 +1,17 @@
+# Core ML & vision dependencies
+torch>=2.1.0
+torchvision>=0.16.0
+numpy>=1.24.0
+Pillow>=10.0.0
+opencv-python>=4.8.0
+scipy>=1.11.0
+tqdm>=4.66.0
+click>=8.1.7
+requests>=2.31.0
+
+# Dataset download & StyleGAN2-ADA CUDA ops / metrics
+gdown>=5.1.0
+ninja>=1.11.1
+psutil>=5.9.0
+pyspng>=0.1.1
+imageio>=2.31.0
