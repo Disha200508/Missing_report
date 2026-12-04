@@ -1536,6 +1536,7 @@ async function caseReportPage(caseId){
               <span class="enlarge-hint">${esc(t("clickEnlarge"))}</span>
             </div>
             ${c.age_engine ? `<small style="color:var(--muted)">Age Model: ${esc(c.age_engine)}</small>` : ""}
+            <div style="margin-top:8px"><button type="button" class="btn ghost small" id="regen-aged-btn">↻ Regenerate Aged Image</button></div>
           ` : `<div class="empty" style="padding:28px 12px">${isOlder5 ? `${data.age_error ? `Could not form aged image: ${esc(data.age_error)}` : "Age-progressed visual could not be generated yet for this photo."}<br><br><button type="button" class="btn accent small" id="gen-aged-btn">↻ Generate Aged Image Now</button>` : `Missing ${yrsMissing} yrs (≤ 5 years). Age progression image is generated only when missing for more than 5 years.`}</div>`}
 
           ${c.reconstructed_photo ? `
@@ -1572,20 +1573,22 @@ async function caseReportPage(caseId){
     document.getElementById("back-cases").onclick = () => { tab = "cases"; };
     document.getElementById("case-poster-btn").onclick = () => openPosterModal({ ...c, photoSrc: img(c.photo), is_sketch: Boolean(c.is_sketch) }, c.preferred_language || lang);
     const vBtn = document.getElementById("verify-aged-btn");
-    const runVerify = async (btnEl, defaultTxt) => {
+    const runVerify = async (btnEl, defaultTxt, regen = false) => {
       btnEl.disabled = true; btnEl.textContent = "Processing…";
       try {
-        const res = await postJSON(`/admin/cases/${caseId}/verify-aged`, {});
+        const res = await postJSON(`/admin/cases/${caseId}/verify-aged`, { regen });
         if (res.age_error) toast(`Aging note: ${res.age_error}`);
-        else toast(`Verification complete: ${res.matches.length} match(es) (${res.new_matches} new)`);
+        else toast(regen ? `Aged image regenerated & checked (${res.matches.length} match(es))` : `Verification complete: ${res.matches.length} match(es) (${res.new_matches} new)`);
         caseReportPage(caseId);
       } catch (ex) {
         toast(ex.message); btnEl.disabled = false; btnEl.textContent = defaultTxt;
       }
     };
-    if (vBtn) vBtn.onclick = () => runVerify(vBtn, "🔍 Verify Using Face Matching Model");
+    if (vBtn) vBtn.onclick = () => runVerify(vBtn, "🔍 Verify Using Face Matching Model", false);
     const genBtn = document.getElementById("gen-aged-btn");
-    if (genBtn) genBtn.onclick = () => runVerify(genBtn, "↻ Generate Aged Image Now");
+    if (genBtn) genBtn.onclick = () => runVerify(genBtn, "↻ Generate Aged Image Now", true);
+    const regenBtn = document.getElementById("regen-aged-btn");
+    if (regenBtn) regenBtn.onclick = () => runVerify(regenBtn, "↻ Regenerate Aged Image", true);
   } catch (ex) {
     if (ex.status === 401) return loginView();
     $app.innerHTML = `<div class="wrap"><div class="card"><div class="error">${esc(ex.message)}</div><a class="btn ghost small" href="#/admin">${esc(t("backToDash"))}</a></div></div>`;

@@ -170,81 +170,150 @@ def _run_hrfae_direct(image_path: str, est_age: int, target_age: int, ckpt_path:
 
 
 def _run_cv_aging_synthesis(image_path: str, est_age: int, target_age: int, years_missing: float) -> bytes:
-    """Lightweight CPU facial aging synthesis when external HRFAE checkpoint is not mounted.
+    """Forensic facial age-progression synthesis on CPU when external GAN checkpoint is absent.
 
-    Applies proportional skin texture maturity, subtle under-eye/nasolabial shading, and
-    temple/hairline graying scaled to (years_missing, target_age).
+    Focuses cleanly on a portrait crop around the face, applies proportional craniofacial
+    growth/maturation (geometric `cv2.remap` jaw/chin elongation for youth->adult, subtle
+    jowl/brow sculpting for adults), skin micro-texture, nasolabial/forehead/under-eye
+    creasing, and age-proportional graying for >= 32 yrs.
     """
     with Image.open(image_path) as im:
         im_rgb = im.convert("RGB")
-        im_rgb.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+        im_rgb.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
         orig_rgb = np.array(im_rgb)
 
-    h, w = orig_rgb.shape[:2]
-    gray = cv2.cvtColor(orig_rgb, cv2.COLOR_RGB2GRAY)
+    oh, ow = orig_rgb.shape[:2]
+    gray_full = cv2.cvtColor(orig_rgb, cv2.COLOR_RGB2GRAY)
     faces = ()
     try:
         xml_path = os.path.join(getattr(cv2.data, "haarcascades", ""), "haarcascade_frontalface_default.xml")
         if xml_path and os.path.isfile(xml_path):
             fc = cv2.CascadeClassifier(xml_path)
             if not fc.empty():
-                faces = fc.detectMultiScale(gray, 1.1, 4, minSize=(36, 36))
+                faces = fc.detectMultiScale(gray_full, 1.1, 4, minSize=(36, 36))
     except Exception:
         faces = ()
     if len(faces) > 0:
-        fx, fy, fw, fh = [int(v) for v in max(faces, key=lambda b: int(b[2]) * int(b[3]))]
+        fx0, fy0, fw0, fh0 = [int(v) for v in max(faces, key=lambda b: int(b[2]) * int(b[3]))]
     else:
-        side = min(h, w)
-        fx, fy, fw, fh = (w - side) // 2, (h - side) // 2, side, side
+        side = min(oh, ow)
+        fx0, fy0, fw0, fh0 = (ow - side) // 2, (oh - side) // 2, side, side
+
+    # Crop generously around the detected face so investigators clearly inspect aged facial features
+    cx0, cy0 = fx0 + fw0 // 2, fy0 + fh0 // 2
+    crop_half = max(int(fw0 * 0.95), int(fh0 * 0.95), 96)
+    x1 = max(0, cx0 - crop_half)
+    y1 = max(0, cy0 - int(crop_half * 0.95))
+    x2 = min(ow, cx0 + crop_half)
+    y2 = min(oh, cy0 + int(crop_half * 1.10))
+    roi_rgb = orig_rgb[y1:y2, x1:x2]
+    if roi_rgb.size == 0:
+        roi_rgb = orig_rgb
+        x1, y1 = 0, 0
+
+    # Normalize portrait canvas to 512px width/aspect for crisp feature synthesis
+    rh0, rw0 = roi_rgb.shape[:2]
+    scale = 512.0 / max(1, max(rh0, rw0))
+    new_w, new_h = max(128, int(round(rw0 * scale))), max(128, int(round(rh0 * scale)))
+    work = cv2.resize(roi_rgb, (new_w, new_h), interpolation=cv2.INTER_LANCZOS4)
+    h, w = work.shape[:2]
+
+    # Map face bbox into portrait workspace coordinates
+    fx = int((fx0 - x1) * scale)
+    fy = int((fy0 - y1) * scale)
+    fw = max(40, int(fw0 * scale))
+    fh = max(40, int(fh0 * scale))
 
     delta_years = max(5.0, float(years_missing or max(10, target_age - est_age)))
     age_factor = min(1.0, delta_years / 25.0)
     tgt_age_eff = max(target_age, est_age + int(round(delta_years)))
+    is_youth_growth = est_age < 20 and tgt_age_eff >= 15
 
-    # 1. Subtle facial micro-detail & forehead/nasolabial aging shading inside face ROI
-    blur = cv2.GaussianBlur(orig_rgb.astype(np.float32), (0, 0), sigmaX=max(1.2, fw * 0.008))
-    detail = orig_rgb.astype(np.float32) - blur
+    # 1. Geometric facial maturation warp (child->teen/adult jaw/chin elongation & breadth; mild droop for older adults)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    face_cx = fx + fw * 0.50
+    face_cy = fy + fh * 0.52
+    norm_x = (xx - face_cx) / max(1.0, fw * 0.52)
+    norm_y = (yy - face_cy) / max(1.0, fh * 0.58)
+    r2 = norm_x ** 2 + norm_y ** 2
+    falloff = np.exp(-np.clip(r2, 0.0, 6.0) * 1.35)
+
+    map_x = xx.copy()
+    map_y = yy.copy()
+    lower_w = np.clip((norm_y + 0.10) / 1.10, 0.0, 1.0) * falloff
+    if is_youth_growth:
+        # Grow & square jawline/chin downward and outward proportionally to years missing
+        growth = min(1.0, (min(24, tgt_age_eff) - est_age) / 12.0)
+        map_y = yy - (fh * 0.075 * growth) * lower_w
+        map_x = xx - (norm_x * fw * 0.055 * growth) * lower_w
+    if tgt_age_eff >= 32:
+        sag = min(1.0, (tgt_age_eff - 28) / 35.0)
+        cheek_w = np.exp(-((np.abs(norm_x) - 0.45) ** 2 / 0.22 + (norm_y - 0.15) ** 2 / 0.35)) * falloff
+        map_y = map_y - (fh * 0.032 * sag) * cheek_w
+
+    aged = cv2.remap(work, map_x, map_y, interpolation=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT_101).astype(np.float32)
+
+    # 2. Micro-texture skin maturation & subtle tonal aging (reduced baby-smooth glow)
+    blur = cv2.GaussianBlur(aged, (0, 0), sigmaX=max(1.8, fw * 0.012))
+    detail = aged - blur
     face_mask = np.zeros((h, w), dtype=np.float32)
-    cv2.ellipse(face_mask, (fx + fw // 2, fy + int(fh * 0.52)), (int(fw * 0.44), int(fh * 0.52)), 0, 0, 360, 1.0, -1)
+    cv2.ellipse(face_mask, (fx + fw // 2, fy + int(fh * 0.52)), (int(fw * 0.46), int(fh * 0.54)), 0, 0, 360, 1.0, -1)
     k = max(21, (min(fw, fh) // 6) | 1)
     face_mask = cv2.GaussianBlur(face_mask, (k, k), 0)[..., None]
 
-    # Gentle nasolabial & under-eye crease shading
-    crease_mask = np.zeros((h, w), dtype=np.float32)
-    cv2.ellipse(crease_mask, (fx + int(fw * 0.34), fy + int(fh * 0.46)), (max(4, int(fw * 0.09)), max(3, int(fh * 0.03))), 0, 0, 360, 0.55, -1)
-    cv2.ellipse(crease_mask, (fx + int(fw * 0.66), fy + int(fh * 0.46)), (max(4, int(fw * 0.09)), max(3, int(fh * 0.03))), 0, 0, 360, 0.55, -1)
-    cv2.line(crease_mask, (fx + int(fw * 0.36), fy + int(fh * 0.56)), (fx + int(fw * 0.28), fy + int(fh * 0.76)), 0.7, max(2, fw // 45))
-    cv2.line(crease_mask, (fx + int(fw * 0.64), fy + int(fh * 0.56)), (fx + int(fw * 0.72), fy + int(fh * 0.76)), 0.7, max(2, fw // 45))
-    crease_mask = cv2.GaussianBlur(crease_mask, (k, k), 0)[..., None]
+    # Creases: nasolabial folds, under-eye depth, forehead & brow ridge
+    crease = np.zeros((h, w), dtype=np.float32)
+    # Brow & forehead lines
+    for ry in (0.14, 0.21):
+        cv2.line(crease, (fx + int(fw * 0.24), fy + int(fh * ry)), (fx + int(fw * 0.76), fy + int(fh * ry)), 0.45, max(2, fw // 55))
+    # Under-eye hollows
+    cv2.ellipse(crease, (fx + int(fw * 0.34), fy + int(fh * 0.46)), (max(5, int(fw * 0.10)), max(3, int(fh * 0.038))), 0, 0, 360, 0.65, -1)
+    cv2.ellipse(crease, (fx + int(fw * 0.66), fy + int(fh * 0.46)), (max(5, int(fw * 0.10)), max(3, int(fh * 0.038))), 0, 0, 360, 0.65, -1)
+    # Nasolabial folds & cheekbone hollows
+    cv2.line(crease, (fx + int(fw * 0.37), fy + int(fh * 0.55)), (fx + int(fw * 0.28), fy + int(fh * 0.78)), 0.85, max(2, fw // 38))
+    cv2.line(crease, (fx + int(fw * 0.63), fy + int(fh * 0.55)), (fx + int(fw * 0.72), fy + int(fh * 0.78)), 0.85, max(2, fw // 38))
+    cv2.ellipse(crease, (fx + int(fw * 0.24), fy + int(fh * 0.62)), (max(5, int(fw * 0.09)), max(4, int(fh * 0.09))), 0, 0, 360, 0.55, -1)
+    cv2.ellipse(crease, (fx + int(fw * 0.76), fy + int(fh * 0.62)), (max(5, int(fw * 0.09)), max(4, int(fh * 0.09))), 0, 0, 360, 0.55, -1)
+    crease = cv2.GaussianBlur(crease, (k, k), 0)[..., None]
 
-    aged = orig_rgb.astype(np.float32)
-    # Child-to-adult / longer-duration maturation: subtle cheekbone/jaw/brow contour sculpting
-    aged = aged + (0.35 + 0.48 * age_factor) * detail * face_mask
-    aged = aged * (1.0 - (0.08 + 0.09 * age_factor) * crease_mask)
-    if est_age < 18 and tgt_age_eff >= 17:
-        jaw_mask = np.zeros((h, w), dtype=np.float32)
-        cv2.line(jaw_mask, (fx + int(fw * 0.22), fy + int(fh * 0.66)), (fx + int(fw * 0.42), fy + int(fh * 0.90)), 0.7, max(3, fw // 24))
-        cv2.line(jaw_mask, (fx + int(fw * 0.78), fy + int(fh * 0.66)), (fx + int(fw * 0.58), fy + int(fh * 0.90)), 0.7, max(3, fw // 24))
-        cv2.ellipse(jaw_mask, (fx + int(fw * 0.30), fy + int(fh * 0.56)), (max(4, int(fw * 0.11)), max(3, int(fh * 0.06))), 0, 0, 360, 0.45, -1)
-        cv2.ellipse(jaw_mask, (fx + int(fw * 0.70), fy + int(fh * 0.56)), (max(4, int(fw * 0.11)), max(3, int(fh * 0.06))), 0, 0, 360, 0.45, -1)
-        jaw_mask = cv2.GaussianBlur(jaw_mask, (k, k), 0)[..., None]
-        aged = aged * (1.0 - 0.12 * jaw_mask)
+    detail_gain = 0.55 + 0.60 * age_factor
+    crease_strength = (0.14 + 0.16 * age_factor) if tgt_age_eff >= 30 else (0.11 + 0.07 * age_factor)
+    aged = aged + detail_gain * detail * face_mask
+    aged = aged * (1.0 - crease_strength * crease)
 
-    # 2. Age-scaled temple / hairline graying (when projected current age >= 35 or missing >= 10 yrs)
-    if tgt_age_eff >= 35 or delta_years >= 10:
+    # Jawline sharpening & subtle lower-face mature shading when transitioning youth -> adult
+    if is_youth_growth:
+        jaw = np.zeros((h, w), dtype=np.float32)
+        cv2.line(jaw, (fx + int(fw * 0.18), fy + int(fh * 0.64)), (fx + int(fw * 0.42), fy + int(fh * 0.94)), 0.85, max(3, fw // 22))
+        cv2.line(jaw, (fx + int(fw * 0.82), fy + int(fh * 0.64)), (fx + int(fw * 0.58), fy + int(fh * 0.94)), 0.85, max(3, fw // 22))
+        # Subtle chin & upper-lip maturation shadow
+        cv2.ellipse(jaw, (fx + fw // 2, fy + int(fh * 0.74)), (max(6, int(fw * 0.14)), max(3, int(fh * 0.03))), 0, 0, 360, 0.42, -1)
+        jaw = cv2.GaussianBlur(jaw, (max(15, (k // 2) | 1), max(15, (k // 2) | 1)), 0)[..., None]
+        aged = aged * (1.0 - 0.16 * jaw)
+
+    # Slightly desaturate & warm-tone mature skin vs child baby glow
+    lab_skin = cv2.cvtColor(np.clip(aged, 0, 255).astype(np.uint8), cv2.COLOR_RGB2LAB).astype(np.float32)
+    fm2 = face_mask[..., 0]
+    skin_desat = 0.10 + 0.12 * age_factor
+    lab_skin[..., 0] = np.clip(lab_skin[..., 0] - (4.5 + 5.0 * age_factor) * fm2, 0, 255)
+    lab_skin[..., 1] = 128.0 + (lab_skin[..., 1] - 128.0) * (1.0 - skin_desat * fm2)
+    aged = cv2.cvtColor(np.clip(np.rint(lab_skin), 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB).astype(np.float32)
+
+    # 3. Age-scaled temple / hairline graying (when projected current age >= 32)
+    if tgt_age_eff >= 32:
         hsv = cv2.cvtColor(np.clip(aged, 0, 255).astype(np.uint8), cv2.COLOR_RGB2HSV)
-        dark_hair = (hsv[..., 2] < 105).astype(np.float32)
+        dark_hair = (hsv[..., 2] < 110).astype(np.float32)
         temple = np.zeros((h, w), dtype=np.float32)
-        cv2.ellipse(temple, (fx + int(fw * 0.14), max(0, fy + int(fh * 0.22))), (max(6, int(fw * 0.22)), max(6, int(fh * 0.28))), 0, 0, 360, 1.0, -1)
-        cv2.ellipse(temple, (min(w - 1, fx + int(fw * 0.86)), max(0, fy + int(fh * 0.22))), (max(6, int(fw * 0.22)), max(6, int(fh * 0.28))), 0, 0, 360, 1.0, -1)
-        cv2.ellipse(temple, (fx + fw // 2, max(0, fy - int(fh * 0.05))), (max(8, int(fw * 0.42)), max(6, int(fh * 0.18))), 0, 0, 360, 0.85, -1)
+        cv2.ellipse(temple, (fx + int(fw * 0.12), max(0, fy + int(fh * 0.18))), (max(6, int(fw * 0.24)), max(6, int(fh * 0.30))), 0, 0, 360, 1.0, -1)
+        cv2.ellipse(temple, (min(w - 1, fx + int(fw * 0.88)), max(0, fy + int(fh * 0.18))), (max(6, int(fw * 0.24)), max(6, int(fh * 0.30))), 0, 0, 360, 1.0, -1)
+        cv2.ellipse(temple, (fx + fw // 2, max(0, fy - int(fh * 0.04))), (max(8, int(fw * 0.44)), max(6, int(fh * 0.22))), 0, 0, 360, 0.9, -1)
         hair_w = cv2.GaussianBlur(dark_hair * temple, (k, k), 0)[..., None]
-        gray_amt = min(0.58, 0.18 + 0.40 * age_factor)
+        gray_amt = min(0.72, 0.22 + 0.50 * min(1.0, max(0.0, (tgt_age_eff - 30) / 38.0)))
         lab = cv2.cvtColor(np.clip(aged, 0, 255).astype(np.uint8), cv2.COLOR_RGB2LAB).astype(np.float32)
         gw = (gray_amt * hair_w)[..., 0]
-        lab[..., 0] = np.clip(lab[..., 0] + 52.0 * gw, 0, 232)
-        lab[..., 1] = 128.0 + (lab[..., 1] - 128.0) * (1.0 - 0.7 * gw)
-        lab[..., 2] = 128.0 + (lab[..., 2] - 128.0) * (1.0 - 0.7 * gw)
+        lab[..., 0] = np.clip(lab[..., 0] + 62.0 * gw, 0, 236)
+        lab[..., 1] = 128.0 + (lab[..., 1] - 128.0) * (1.0 - 0.75 * gw)
+        lab[..., 2] = 128.0 + (lab[..., 2] - 128.0) * (1.0 - 0.75 * gw)
         aged = cv2.cvtColor(np.clip(np.rint(lab), 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB).astype(np.float32)
 
     out_rgb = np.clip(np.rint(aged), 0, 255).astype(np.uint8)

@@ -1019,7 +1019,7 @@ def admin_cases():
     rows = db().missing_persons.find(flt, ADMIN_OMIT).sort("id", -1).limit(300)
     return jsonify(list(rows))
 
-def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False):
+def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False, regen_aged: bool = False):
     """Ensure >5-year missing case has age-progressed image + FaceEngine embedding + match scan."""
     r = d.missing_persons.find_one({"id": case_id})
     if not r:
@@ -1033,7 +1033,7 @@ def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False):
 
     generated_now = False
     age_error = None
-    if age_meta["should_age_progress"] and not r.get("aged_photo"):
+    if age_meta["should_age_progress"] and (regen_aged or not r.get("aged_photo")):
         # Recover source image onto disk if ephemeral filesystem restarted
         src_path = None
         if r.get("reconstructed_photo"):
@@ -1138,9 +1138,11 @@ def admin_case(case_id):
 @admin_required
 def verify_case_aged(case_id):
     """Run FaceEngine verification of this case (including >5yr aged image) against all sightings."""
+    payload = request.get_json(silent=True) or {}
+    regen = bool(payload.get("regen"))
     d = db()
     before_count = d.matches.count_documents({"case_id": case_id})
-    r, age_error = _ensure_case_aged_and_matched(d, case_id, force_verify=True)
+    r, age_error = _ensure_case_aged_and_matched(d, case_id, force_verify=True, regen_aged=regen)
     if not r:
         return err("Not found", 404)
     matches = _case_matches_enriched(d, case_id)
