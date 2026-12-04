@@ -365,6 +365,8 @@ async function renderMissingPoster(canvas, caseData, posterLang = "en") {
     lastSeen: "अंतिम बार देखे जाने का स्थान:",
     marks: "पहचान चिह्न / कपड़े:",
     seenHeading: "क्या आपने इस व्यक्ति को देखा है?",
+    sketchBadge: "फॉरेंसिक / गवाह स्केच",
+    sketchSub: "चेहरे का स्केच (फोटो उपलब्ध नहीं) · कृपया पहचानने में मदद करें",
     scanPrompt: "तुरंत जानकारी / फोटो भेजने के लिए QR कोड स्कैन करें या आपातकालीन हेल्पलाइन पर कॉल करें:",
     helpline: "आपातकालीन हेल्पलाइन: 112",
     footer: "MPIS · कोड फॉर कॉज़ · सुरक्षित एवं सत्यापित पहचान प्रणाली",
@@ -378,6 +380,8 @@ async function renderMissingPoster(canvas, caseData, posterLang = "en") {
     lastSeen: "Last Seen Location:",
     marks: "Identifying Marks / Clothing:",
     seenHeading: "HAVE YOU SEEN THIS PERSON?",
+    sketchBadge: "WITNESS / FORENSIC SKETCH",
+    sketchSub: "Artist / Witness Sketch · Please help identify this person",
     scanPrompt: "Scan the QR code to report a sighting & upload a photo immediately, or call helpline:",
     helpline: "Emergency Helpline: 112",
     footer: "MPIS · Code4Cause · Missing Person Identification System",
@@ -414,7 +418,10 @@ async function renderMissingPoster(canvas, caseData, posterLang = "en") {
   ctx.lineWidth = 3;
   ctx.strokeRect(photoX - 12, photoY - 12, photoSize + 24, photoSize + 24);
 
-  const photoImg = await loadImageAsync(caseData.photoSrc);
+  let photoImg = await loadImageAsync(caseData.photoSrc);
+  if (!photoImg && caseData.fallbackPhotoUrl) {
+    photoImg = await loadImageAsync(caseData.fallbackPhotoUrl);
+  }
   if (photoImg) {
     const ratio = Math.min(photoSize / photoImg.width, photoSize / photoImg.height);
     const dw = photoImg.width * ratio;
@@ -426,6 +433,16 @@ async function renderMissingPoster(canvas, caseData, posterLang = "en") {
     ctx.fillStyle = "#64748b";
     ctx.font = "bold 26px Inter, sans-serif";
     ctx.fillText("Photo Unavailable", W / 2, photoY + photoSize / 2);
+  }
+
+  if (caseData.is_sketch) {
+    // High-contrast badge on the sketch frame so the public knows this is a sketch image
+    ctx.fillStyle = "rgba(21, 35, 59, 0.88)";
+    ctx.fillRect(photoX, photoY + photoSize - 44, photoSize, 44);
+    ctx.fillStyle = "#fde68a";
+    ctx.font = "bold 21px Inter, Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(L.sketchBadge, W / 2, photoY + photoSize - 15);
   }
 
   // Name Title

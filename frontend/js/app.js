@@ -837,6 +837,7 @@ function registerPage(){
       date_missing: fd.get("date_missing"),
       last_seen_location: fd.get("last_seen_location"),
       marks: fd.get("marks"),
+      is_sketch: fd.get("is_sketch") === "1",
       preferred_language: fd.get("preferred_language") || lang,
       photoSrc: (prevEl && prevEl.src) ? prevEl.src : "",
     };
@@ -850,7 +851,14 @@ function registerPage(){
         localStorage.setItem("mpis_poster_tokens", JSON.stringify(saved));
       } catch(e) {}
     }
-    const posterData = { ...(draftCase || {}), code: r.case_id, case_id: r.case_id };
+    const posterData = {
+      ...(draftCase || {}),
+      code: r.case_id,
+      case_id: r.case_id,
+      is_sketch: Boolean(r.is_sketch || (draftCase && draftCase.is_sketch)),
+      photoSrc: (draftCase && draftCase.photoSrc) || r.photo_url || "",
+      fallbackPhotoUrl: r.photo_url || "",
+    };
     const pLang = posterData.preferred_language || lang;
     const emailNotice = r.registration_email_status === "sent" && r.registration_email_to
       ? `<div class="notice" style="margin:12px 0">${esc(t("regEmailSentBanner"))} <strong>${esc(r.registration_email_to)}</strong></div>`
@@ -1050,7 +1058,7 @@ function trackPage(params){
           posterBtnEl.disabled = true;
           try {
             const pdata = await postJSON(`/cases/${encodeURIComponent(r.id)}/poster-data`, { token: savedToken, verify: verifyVal });
-            openPosterModal({ ...pdata, photoSrc: pdata.photo_url }, pdata.preferred_language || lang);
+            openPosterModal({ ...pdata, photoSrc: pdata.photo_url, is_sketch: Boolean(pdata.is_sketch) }, pdata.preferred_language || lang);
           } catch (ex) {
             vErr.textContent = ex.message;
           }

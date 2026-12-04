@@ -682,6 +682,8 @@ def register_case():
         "numeric_id": case_id,
         "preferred_language": pref_lang,
         "poster_token": poster_token,
+        "is_sketch": bool(is_sketch),
+        "photo_url": f"/api/cases/{case_code}/poster-photo?token={poster_token}",
         "registration_email_status": reg_email_status,
         "registration_email_to": _mask_email(email),
         "registration_email_error": reg_email_err,
@@ -901,6 +903,7 @@ def public_poster_data(case_ref):
         "date_missing": c.get("date_missing"),
         "last_seen_location": c.get("last_seen_location"),
         "marks": c.get("marks"),
+        "is_sketch": bool(c.get("is_sketch")),
         "preferred_language": normalize_lang(c.get("preferred_language")),
         "photo_url": f"/api/cases/{code}/poster-photo?{auth_param}",
     })

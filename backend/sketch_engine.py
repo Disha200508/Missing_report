@@ -27,7 +27,7 @@ SKETCH_CKPT_CANDIDATES = [
     HERE / "sketch_model.pt",
 ]
 
-SKETCH_FALLBACK_THRESHOLD = float(os.environ.get("SKETCH_THRESHOLD", 0.68))
+SKETCH_FALLBACK_THRESHOLD = float(os.environ.get("SKETCH_THRESHOLD", 0.56))
 _SKETCH_NET_CACHE = None  # None = unchecked, False = not present, or (model, ck)
 
 
@@ -119,6 +119,14 @@ def to_dodge_sketch(pil_img: Image.Image) -> Image.Image:
     g8 = np.array(pil_img.convert("L"))
     blur = cv2.GaussianBlur(255 - g8, (21, 21), 0)
     out = cv2.divide(g8, np.maximum(255 - blur, 1).astype(np.uint8), scale=256)
+    return Image.fromarray(out).convert("RGB")
+
+
+def to_xdog_sketch(pil_img: Image.Image) -> Image.Image:
+    """Convert an aligned portrait image into XDoG contour-ink sketch style."""
+    g = np.array(pil_img.convert("L"), dtype=np.float32) / 255.0
+    d = cv2.GaussianBlur(g, (0, 0), 1.0) - 0.98 * cv2.GaussianBlur(g, (0, 0), 1.6)
+    out = np.clip(np.where(d >= 0.0, 1.0, 1.0 + np.tanh(90.0 * d)) * 255.0, 0, 255).astype(np.uint8)
     return Image.fromarray(out).convert("RGB")
 
 
@@ -221,8 +229,10 @@ def embed_sketch_and_photo(
         return sk_vec, sk_vec
 
     primary = face_engine.embed(image_path)
-    dodge_pil = to_dodge_sketch(aligned_pil)
-    sk_vec = _facenet_from_pil(face_engine, dodge_pil)
+    e_dodge = _facenet_from_pil(face_engine, to_dodge_sketch(aligned_pil))
+    e_xdog = _facenet_from_pil(face_engine, to_xdog_sketch(aligned_pil))
+    fused = 0.60 * e_dodge + 0.40 * e_xdog
+    sk_vec = (fused / (np.linalg.norm(fused) + 1e-8)).astype("float32")
     return primary, sk_vec
 
 
