@@ -1,4 +1,14 @@
-"""Face recognition engine: MTCNN (detect+align) -> trained ResNet18/FaceNet embedder -> cosine distance."""
+"""Face recognition engine.
+
+Backbones (env FACE_BACKBONE):
+  auto     (default) arcface if an arcface_model.pt is present, otherwise facenet
+  arcface  MTCNN 5-point alignment (112x112) -> trained IResNet (ArcFace/AdaFace) -> cosine distance
+  facenet  MTCNN 160x160 crop -> pretrained FaceNet (VGGFace2)
+  custom   legacy ResNet-18 face_model.pt (embeddings collapsed; kept only for comparison)
+
+Embeddings from different backbones are NOT comparable: after switching, run
+`python backend/reembed.py` once so every stored case/sighting is re-embedded.
+"""
 import os
 import numpy as np
 import torch
@@ -16,6 +26,7 @@ MODEL_CANDIDATES = [
 ]
 DEFAULT_FACENET_THRESHOLD = 0.38
 DEFAULT_CUSTOM_THRESHOLD = 0.055
+DEFAULT_ARCFACE_THRESHOLD = 0.70  # cosine distance; overridden by the threshold stored in the checkpoint
 
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
@@ -49,6 +60,18 @@ def _resolve_model_path() -> str | None:
     return None
 
 
+def _resolve_arcface_path() -> str | None:
+    candidates = [
+        os.environ.get("FACE_MODEL_PATH", ""),
+        os.path.join(HERE, "arcface_model.pt"),
+        os.path.join(HERE, "..", "arcface_model.pt"),
+    ]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return os.path.abspath(path)
+    return None
+
+
 def _extract_state_and_threshold(ckpt):
     if isinstance(ckpt, dict) and any(k in ckpt for k in ("model", "state_dict", "model_state_dict")):
         state = ckpt.get("model") or ckpt.get("state_dict") or ckpt.get("model_state_dict")
@@ -65,13 +88,41 @@ class FaceEngine:
             pass
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self._is_resnet_embedder = False
+        self._is_arcface = False
         self._norm = transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD)
 
-        # Allow switching backbone via environment variable (default: 'facenet' for reliable face discrimination)
-        backbone_choice = os.environ.get("FACE_BACKBONE", "facenet").strip().lower()
+        backbone_choice = os.environ.get("FACE_BACKBONE", "auto").strip().lower()
         custom_threshold_env = os.environ.get("FACE_THRESHOLD")
+        arcface_path = _resolve_arcface_path()
+        if backbone_choice == "auto":
+            backbone_choice = "arcface" if arcface_path else "facenet"
+        if backbone_choice == "arcface" and not arcface_path:
+            print("[face] FACE_BACKBONE=arcface but no arcface_model.pt found, falling back to FaceNet")
+            backbone_choice = "facenet"
+        self.backbone_name = backbone_choice
 
-        if backbone_choice == "custom":
+        if backbone_choice == "arcface":
+            from iresnet import build_iresnet
+            from face_align import FaceAligner
+
+            ckpt = torch.load(arcface_path, map_location="cpu", weights_only=False, mmap=True)  # lower peak RAM
+            state = ckpt["model"] if isinstance(ckpt, dict) and "model" in ckpt else ckpt
+            state = {k: (v.float() if v.is_floating_point() else v) for k, v in state.items()}
+            arch = ckpt.get("arch", "r50") if isinstance(ckpt, dict) else "r50"
+            self.model = build_iresnet(arch).to(self.device)
+            self.model.load_state_dict(state, strict=True)
+            if custom_threshold_env is not None:
+                self.threshold = float(custom_threshold_env)
+            elif isinstance(ckpt, dict) and ckpt.get("threshold") is not None:
+                self.threshold = float(ckpt["threshold"])
+            else:
+                self.threshold = DEFAULT_ARCFACE_THRESHOLD
+            self.aligner = FaceAligner(device=self.device)
+            self.mtcnn = self.aligner.mtcnn
+            self._is_arcface = True
+            del ckpt, state
+            print(f"[face] loaded ArcFace IResNet-{arch[1:]} from {arcface_path}, threshold={self.threshold:.3f}")
+        elif backbone_choice == "custom":
             model_path = _resolve_model_path()
             if model_path:
                 try:
@@ -114,8 +165,12 @@ class FaceEngine:
         self.model.eval()
 
     def embed(self, image_path: str) -> np.ndarray:
+        if self._is_arcface:
+            return self._embed_arcface(image_path)
+        from face_align import load_rgb
+
         with Image.open(image_path) as img:
-            rgb_img = img.convert("RGB")
+            rgb_img = load_rgb(img)  # applies phone EXIF rotation before detection
         face = self.mtcnn(rgb_img)
         if face is None:
             raise NoFaceError("No face detected in the photo")
@@ -128,6 +183,18 @@ class FaceEngine:
             e = self.model(face.unsqueeze(0).to(self.device))
             e = F.normalize(e, dim=1)
         del face
+        return e[0].cpu().numpy().astype("float32")
+
+    def _embed_arcface(self, image_path: str) -> np.ndarray:
+        face = self.aligner.align(image_path)
+        if face is None:
+            raise NoFaceError("No face detected in the photo")
+        x = torch.from_numpy(np.ascontiguousarray(face)).permute(2, 0, 1).float()
+        x = ((x / 255.0 - 0.5) / 0.5).unsqueeze(0).to(self.device)
+        with torch.no_grad():
+            x = torch.cat([x, torch.flip(x, dims=[3])])  # original + mirror, summed
+            e = self.model(x).sum(0, keepdim=True)
+            e = F.normalize(e, dim=1)
         return e[0].cpu().numpy().astype("float32")
 
     def distance(self, a: np.ndarray, b: np.ndarray) -> float:

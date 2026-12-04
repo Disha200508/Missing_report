@@ -367,9 +367,89 @@ def notify(match_id, case_doc, message, subject=None):
         print(f"[notify:{channel}:{status}] -> {recipient}: {message}" + (f" ({error})" if error else ""))
     return results
 
+_REEMBED_DONE_FOR = set()
+
+def _reembed_collection_for_backbone(d, eng, force: bool = False) -> dict:
+    """Re-embed cases & sightings whose stored embedding was built with a different backbone."""
+    import tempfile
+    target_bb = getattr(eng, "backbone_name", "facenet")
+    stats = {"cases": 0, "sightings": 0}
+    for coll_name, key in (("missing_persons", "cases"), ("sightings", "sightings")):
+        coll = getattr(d, coll_name)
+        flt = {} if force else {"embedding_model": {"$ne": target_bb}}
+        for doc in coll.find(flt, {"_id": 1, "id": 1, "photo": 1, "photo_bytes": 1, "is_sketch": 1, "aged_photo": 1, "aged_photo_bytes": 1}):
+            img_bytes = None
+            if doc.get("photo"):
+                fld, fn = resolve_photo_path(doc["photo"])
+                fp = os.path.join(fld, fn)
+                if os.path.isfile(fp):
+                    with open(fp, "rb") as f_in:
+                        img_bytes = f_in.read()
+            if img_bytes is None and doc.get("photo_bytes"):
+                img_bytes = bytes(doc["photo_bytes"])
+            if not img_bytes:
+                continue
+            with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
+                tmp.write(img_bytes)
+                tmp_path = tmp.name
+            try:
+                emb, sk_emb = embed_sketch_and_photo(tmp_path, is_sketch=bool(doc.get("is_sketch")), face_engine=eng)
+                upd = {
+                    "embedding": to_vec(emb),
+                    "sketch_embedding": to_vec(sk_emb) if sk_emb is not None else None,
+                    "embedding_model": target_bb,
+                }
+                if coll_name == "missing_persons" and doc.get("aged_photo"):
+                    ag_bytes = None
+                    ag_fp = os.path.join(AGED_DIR, os.path.basename(doc["aged_photo"]))
+                    if os.path.isfile(ag_fp):
+                        with open(ag_fp, "rb") as f_ag:
+                            ag_bytes = f_ag.read()
+                    elif doc.get("aged_photo_bytes"):
+                        ag_bytes = bytes(doc["aged_photo_bytes"])
+                    if ag_bytes:
+                        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as ag_tmp:
+                            ag_tmp.write(ag_bytes)
+                            ag_path = ag_tmp.name
+                        try:
+                            upd["aged_embedding"] = to_vec(eng.embed(ag_path))
+                        except Exception:
+                            pass
+                        finally:
+                            if os.path.isfile(ag_path):
+                                os.remove(ag_path)
+                flt_upd = {"_id": doc["_id"]} if "_id" in doc else {"id": doc["id"]}
+                coll.update_one(flt_upd, {"$set": upd})
+                stats[key] += 1
+            except Exception as exc:
+                print(f"[warn] Re-embed skipped for {coll_name} id={doc.get('id')}: {exc}")
+            finally:
+                if os.path.isfile(tmp_path):
+                    os.remove(tmp_path)
+    return stats
+
+
+def _ensure_reembedded_if_needed(d, eng):
+    target_bb = getattr(eng, "backbone_name", "facenet")
+    if target_bb in _REEMBED_DONE_FOR:
+        return
+    try:
+        needs = (
+            d.missing_persons.count_documents({"embedding_model": {"$ne": target_bb}})
+            + d.sightings.count_documents({"embedding_model": {"$ne": target_bb}})
+        )
+        if needs > 0:
+            stats = _reembed_collection_for_backbone(d, eng, force=False)
+            print(f"[face] Re-embedded stored records to {target_bb}: {stats}")
+    except Exception as exc:
+        print(f"[warn] Auto re-embed check skipped: {exc}")
+    _REEMBED_DONE_FOR.add(target_bb)
+
+
 def create_matches(case_id=None, sighting_id=None):
     """Compare cases & sightings across standard, age-progressed (>5 yrs), and sketch<->photo embeddings."""
     d, eng = db(), get_engine()
+    _ensure_reembedded_if_needed(d, eng)
     created = 0
     if case_id is not None:
         base_doc = d.missing_persons.find_one(
@@ -415,15 +495,16 @@ def create_matches(case_id=None, sighting_id=None):
         is_hit = False
 
         if use_sketch:
+            sk_thr = 0.72 if getattr(eng, "_is_arcface", False) else None
             cv_sk = from_vec(case_doc.get("sketch_embedding") or case_doc["embedding"])
             sv_sk = from_vec(sight_doc.get("sketch_embedding") or sight_doc["embedding"])
-            dist_sk, thr_sk, sc_sk = sketch_distance(cv_sk, sv_sk)
+            dist_sk, thr_sk, sc_sk = sketch_distance(cv_sk, sv_sk, fallback_threshold=sk_thr)
             if dist_sk < thr_sk:
                 is_hit = True
                 best_dist, best_score = dist_sk, sc_sk
                 matched_via = "sketch"
             if case_doc.get("aged_embedding"):
-                d_ag, thr_ag, sc_ag = sketch_distance(from_vec(case_doc["aged_embedding"]), sv_sk)
+                d_ag, thr_ag, sc_ag = sketch_distance(from_vec(case_doc["aged_embedding"]), sv_sk, fallback_threshold=sk_thr)
                 aged_dist_val, aged_score_val = float(d_ag), int(sc_ag)
                 if d_ag < thr_ag and not is_hit:
                     is_hit = True
@@ -495,9 +576,13 @@ def health():
     ai_ok = False
     ai_error = None
     ai_model = None
+    ai_backbone = None
+    ai_thr = None
     try:
         eng = get_engine()
         ai_model = type(eng.model).__name__
+        ai_backbone = getattr(eng, "backbone_name", ai_model)
+        ai_thr = round(float(eng.threshold), 3)
         ai_ok = True
     except Exception as e:
         ai_error = str(e)
@@ -514,6 +599,8 @@ def health():
         "ai_engine": {
             "ready": ai_ok,
             "model": ai_model,
+            "backbone": ai_backbone,
+            "threshold": ai_thr,
             "error": ai_error,
         },
         "environment": "cloud" if is_cloud else "local",
@@ -647,6 +734,7 @@ def register_case():
         "photo_bytes": photo_bytes,
         "embedding": to_vec(emb),
         "sketch_embedding": to_vec(sk_emb) if sk_emb is not None else None,
+        "embedding_model": getattr(get_engine(), "backbone_name", "facenet"),
         "is_sketch": bool(is_sketch),
         "reconstructed_photo": reconstructed_photo,
         "reconstructed_photo_bytes": reconstructed_photo_bytes,
@@ -750,6 +838,7 @@ def report_sighting():
         "photo_bytes": photo_bytes,
         "embedding": to_vec(emb),
         "sketch_embedding": to_vec(sk_emb) if sk_emb is not None else None,
+        "embedding_model": getattr(get_engine(), "backbone_name", "facenet"),
         "is_sketch": bool(is_sketch),
         "reconstructed_photo": reconstructed_photo,
         "reconstructed_photo_bytes": reconstructed_photo_bytes,
@@ -1132,6 +1221,18 @@ def admin_case(case_id):
     hist = list(d.history.find({"case_id": case_id}, {"_id": 0, "event": 1, "actor": 1, "created_at": 1}).sort("id", 1))
     matches = _case_matches_enriched(d, case_id)
     return jsonify({"case": r, "history": hist, "matches": matches, "age_error": age_error})
+
+
+@app.post("/api/admin/reembed")
+@admin_required
+def admin_reembed():
+    """Re-compute all stored embeddings with the active backbone (e.g. ArcFace) and scan for matches."""
+    d, eng = db(), get_engine()
+    stats = _reembed_collection_for_backbone(d, eng, force=True)
+    new_matches = 0
+    for c in d.missing_persons.find({"status": {"$ne": "Closed"}, "embedding": {"$ne": None}}, {"id": 1}):
+        new_matches += create_matches(case_id=c["id"]) or 0
+    return jsonify({"ok": True, "backbone": getattr(eng, "backbone_name", "facenet"), "reembedded": stats, "new_matches": new_matches})
 
 
 @app.post("/api/admin/cases/<int:case_id>/verify-aged")

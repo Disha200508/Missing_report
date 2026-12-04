@@ -1,0 +1,16 @@
+flask
+flask-cors
+gunicorn
+werkzeug
+numpy
+pillow
+requests
+tqdm
+torch
+torchvision
+pymongo
+dnspython
+python-dotenv
+twilio
+pillow-heif
+opencv-python-headless

@@ -185,12 +185,45 @@ def _contrast_normalize_sketch(rgb_np: np.ndarray) -> Image.Image:
 
 
 def _extract_aligned_face_pil(image_path: str, face_engine, is_sketch: bool) -> Image.Image:
-    with Image.open(image_path) as img:
-        rgb_pil = img.convert("RGB")
+    from face_align import load_rgb
 
-    # 1. Try MTCNN first (standard real photos & shaded sketches)
+    with Image.open(image_path) as img:
+        rgb_pil = load_rgb(img)
+
+    is_arc = bool(getattr(face_engine, "_is_arcface", False) and hasattr(face_engine, "aligner"))
+    target_sz = (112, 112) if is_arc else (160, 160)
+
+    if is_arc:
+        arr = face_engine.aligner.align(rgb_pil)
+        if arr is not None:
+            pil_out = Image.fromarray(arr)
+            return _contrast_normalize_sketch(np.array(pil_out)) if is_sketch else pil_out
+        if is_sketch:
+            rgb_np = np.array(rgb_pil)
+            norm_pil = _contrast_normalize_sketch(rgb_np)
+            arr2 = face_engine.aligner.align(norm_pil)
+            if arr2 is not None:
+                return Image.fromarray(arr2)
+            norm_np = np.array(norm_pil)
+            box = _detect_face_box_haar(norm_np) or _detect_face_box_haar(rgb_np)
+            if box is not None:
+                fx, fy, fw, fh = box
+                pad = int(0.08 * max(fw, fh))
+                x1, y1 = max(0, fx - pad), max(0, fy - pad)
+                x2, y2 = min(norm_np.shape[1], fx + fw + pad), min(norm_np.shape[0], fy + fh + pad)
+                return Image.fromarray(norm_np[y1:y2, x1:x2]).resize(target_sz, Image.Resampling.LANCZOS)
+            w, h = norm_pil.size
+            side = min(w, h)
+            left, top = (w - side) // 2, (h - side) // 2
+            return norm_pil.crop((left, top, left + side, top + side)).resize(target_sz, Image.Resampling.LANCZOS)
+        from face_engine import NoFaceError
+        raise NoFaceError("No face detected in the photo")
+
+    # 1. Try MTCNN first (standard real photos & shaded sketches for 160x160 FaceNet/ResNet)
     t = face_engine.mtcnn(rgb_pil)
     if t is not None:
+        if t.ndim == 4:
+            t = t[0]
         if t.min() < 0:
             arr = np.clip((t.cpu().numpy().transpose(1, 2, 0) * 128.0 + 127.5), 0, 255).astype(np.uint8)
         else:
@@ -204,6 +237,8 @@ def _extract_aligned_face_pil(image_path: str, face_engine, is_sketch: bool) -> 
         norm_pil = _contrast_normalize_sketch(rgb_np)
         t2 = face_engine.mtcnn(norm_pil)
         if t2 is not None:
+            if t2.ndim == 4:
+                t2 = t2[0]
             if t2.min() < 0:
                 arr = np.clip((t2.cpu().numpy().transpose(1, 2, 0) * 128.0 + 127.5), 0, 255).astype(np.uint8)
             else:
@@ -218,18 +253,27 @@ def _extract_aligned_face_pil(image_path: str, face_engine, is_sketch: bool) -> 
             pad = int(0.08 * max(fw, fh))
             x1, y1 = max(0, fx - pad), max(0, fy - pad)
             x2, y2 = min(norm_np.shape[1], fx + fw + pad), min(norm_np.shape[0], fy + fh + pad)
-            return Image.fromarray(norm_np[y1:y2, x1:x2]).resize((160, 160), Image.Resampling.LANCZOS)
+            return Image.fromarray(norm_np[y1:y2, x1:x2]).resize(target_sz, Image.Resampling.LANCZOS)
         w, h = norm_pil.size
         side = min(w, h)
         left, top = (w - side) // 2, (h - side) // 2
-        return norm_pil.crop((left, top, left + side, top + side)).resize((160, 160), Image.Resampling.LANCZOS)
+        return norm_pil.crop((left, top, left + side, top + side)).resize(target_sz, Image.Resampling.LANCZOS)
 
     from face_engine import NoFaceError
     raise NoFaceError("No face detected in the photo")
 
 
-def _facenet_from_pil(face_engine, pil_160: Image.Image) -> np.ndarray:
-    arr = (np.array(pil_160.resize((160, 160), Image.Resampling.LANCZOS)).astype(np.float32) - 127.5) / 128.0
+def _embed_from_pil(face_engine, pil_img: Image.Image) -> np.ndarray:
+    if getattr(face_engine, "_is_arcface", False):
+        arr = np.asarray(pil_img.resize((112, 112), Image.Resampling.LANCZOS), dtype=np.float32)
+        x = torch.from_numpy(np.ascontiguousarray(arr)).permute(2, 0, 1).float()
+        x = ((x / 255.0 - 0.5) / 0.5).unsqueeze(0).to(face_engine.device)
+        with torch.no_grad():
+            x = torch.cat([x, torch.flip(x, dims=[3])])
+            e = face_engine.model(x).sum(0, keepdim=True)
+            e = F.normalize(e, dim=1)
+        return e[0].cpu().numpy().astype("float32")
+    arr = (np.array(pil_img.resize((160, 160), Image.Resampling.LANCZOS)).astype(np.float32) - 127.5) / 128.0
     t = torch.from_numpy(arr.transpose(2, 0, 1)).unsqueeze(0).to(face_engine.device)
     with torch.no_grad():
         e = face_engine.model(t)
@@ -263,14 +307,14 @@ def embed_sketch_and_photo(
         primary = face_engine.embed(image_path)
         return primary, vec
 
-    # VGGFace2 cross-modal aligned pipeline
+    # Cross-modal aligned pipeline (ArcFace IResNet or FaceNet VGGFace2)
     if is_sketch:
-        sk_vec = _facenet_from_pil(face_engine, aligned_pil)
+        sk_vec = _embed_from_pil(face_engine, aligned_pil)
         return sk_vec, sk_vec
 
     primary = face_engine.embed(image_path)
-    e_dodge = _facenet_from_pil(face_engine, to_dodge_sketch(aligned_pil))
-    e_xdog = _facenet_from_pil(face_engine, to_xdog_sketch(aligned_pil))
+    e_dodge = _embed_from_pil(face_engine, to_dodge_sketch(aligned_pil))
+    e_xdog = _embed_from_pil(face_engine, to_xdog_sketch(aligned_pil))
     fused = 0.60 * e_dodge + 0.40 * e_xdog
     sk_vec = (fused / (np.linalg.norm(fused) + 1e-8)).astype("float32")
     return primary, sk_vec
@@ -322,7 +366,11 @@ def reconstruct_photo_from_sketch(image_path: str) -> tuple[bytes, str]:
     return buf.getvalue(), engine_name
 
 
-def sketch_distance(vec_a: np.ndarray, vec_b: np.ndarray) -> tuple[float, float, int]:
+def sketch_distance(
+    vec_a: np.ndarray,
+    vec_b: np.ndarray,
+    fallback_threshold: float | None = None,
+) -> tuple[float, float, int]:
     """Compare cross-modal embeddings. Returns (distance, threshold, confidence_score)."""
     cos_sim = float(np.dot(vec_a, vec_b))
     trained = _get_trained_sketch_model()
@@ -338,6 +386,6 @@ def sketch_distance(vec_a: np.ndarray, vec_b: np.ndarray) -> tuple[float, float,
         return dist, thr_dist, score
 
     dist = float(1.0 - cos_sim)
-    thr = SKETCH_FALLBACK_THRESHOLD
+    thr = float(fallback_threshold) if fallback_threshold is not None else SKETCH_FALLBACK_THRESHOLD
     score = int(round(max(0.0, min(1.0, 1.0 - dist / (2.0 * thr))) * 100))
     return dist, thr, score

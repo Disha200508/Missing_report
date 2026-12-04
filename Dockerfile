@@ -24,7 +24,7 @@ RUN pip install --no-cache-dir -r ./backend/requirements.txt --extra-index-url h
 
 COPY backend ./backend
 COPY frontend ./frontend
-COPY face_model.pt ./face_model.pt
+COPY *.pt ./
 COPY sketch_face_match.py ./sketch_face_match.py
 COPY Age_progression ./Age_progression
 
