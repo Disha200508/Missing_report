@@ -409,6 +409,8 @@ def create_matches(case_id=None, sighting_id=None):
         matched_via = "direct"
         best_dist = None
         best_score = None
+        aged_dist_val = None
+        aged_score_val = None
         is_hit = False
 
         if use_sketch:
@@ -419,9 +421,10 @@ def create_matches(case_id=None, sighting_id=None):
                 is_hit = True
                 best_dist, best_score = dist_sk, sc_sk
                 matched_via = "sketch"
-            if case_doc.get("aged_embedding") and not is_hit:
+            if case_doc.get("aged_embedding"):
                 d_ag, thr_ag, sc_ag = sketch_distance(from_vec(case_doc["aged_embedding"]), sv_sk)
-                if d_ag < thr_ag:
+                aged_dist_val, aged_score_val = float(d_ag), int(sc_ag)
+                if d_ag < thr_ag and not is_hit:
                     is_hit = True
                     best_dist, best_score = d_ag, sc_ag
                     matched_via = "sketch_aged"
@@ -430,6 +433,8 @@ def create_matches(case_id=None, sighting_id=None):
             best_dist = dist_orig
             if case_doc.get("aged_embedding"):
                 dist_aged = eng.distance(from_vec(case_doc["aged_embedding"]), s_emb)
+                aged_dist_val = float(dist_aged)
+                aged_score_val = int(eng.score(dist_aged))
                 if dist_aged < dist_orig:
                     best_dist = dist_aged
                     matched_via = "age_progressed"
@@ -448,6 +453,8 @@ def create_matches(case_id=None, sighting_id=None):
                 "sighting_id": s_id,
                 "distance": float(best_dist),
                 "score": int(best_score),
+                "aged_distance": aged_dist_val,
+                "aged_score": aged_score_val,
                 "matched_via": matched_via,
                 "status": "pending",
                 "reviewed_by": None,

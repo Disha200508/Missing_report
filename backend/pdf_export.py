@@ -175,6 +175,8 @@ def build_match_report_pdf(
     right_x = PAGE_W // 2 + 20
     draw.text((right_x, y + 18), f"Review: {review_line}", fill=INK, font=f_body)
     via_val = _safe_text(match_doc.get("matched_via") or "direct")
+    if match_doc.get("aged_score") is not None:
+        via_val += f"  |  Aged Verify: {match_doc['aged_score']}% (dist {float(match_doc['aged_distance']):.4f})"
     draw.text((right_x, y + 46), f"Match Channel: {via_val}", fill=MUTED, font=f_small)
     if dist_km is not None:
         draw.text((right_x, y + 72), f"GPS Distance Between Locations: {dist_km} km", fill=BRAND, font=f_bold)

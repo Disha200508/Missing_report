@@ -1156,17 +1156,6 @@ async function matchesPane(p){
     list.innerHTML = rows.map(m => {
       const lvl = m.score >= 75 ? "hi" : m.score >= 50 ? "mid" : "lo";
       const prefBadge = m.preferred_language === "hi" ? `<span class="pill Verified">हिंदी अलर्ट</span>` : `<span class="pill Active">EN Alert</span>`;
-      const aiThumbs = [];
-      if (m.aged_photo) {
-        const cap = `${esc(m.case_code || "#"+m.case_id)} · ${esc(t("aiAgedTitle"))} (${m.years_missing ?? ">5"} yrs, ~${m.aged_target_age ?? m.current_age ?? "?"} yrs)`;
-        aiThumbs.push(`<div class="img-wrap" style="width:86px" data-zoom="${img(m.aged_photo)}" data-cap="${cap}"><img src="${img(m.aged_photo)}" alt="Aged"><span class="enlarge-hint" style="font-size:.68rem">AI Aged</span></div>`);
-      }
-      if (m.case_reconstructed_photo) {
-        aiThumbs.push(`<div class="img-wrap" style="width:86px" data-zoom="${img(m.case_reconstructed_photo)}" data-cap="${esc(m.case_code || "#"+m.case_id)} · ${esc(t("aiCaseSketchTitle"))}"><img src="${img(m.case_reconstructed_photo)}" alt="Case Sketch AI"><span class="enlarge-hint" style="font-size:.68rem">Sketch AI</span></div>`);
-      }
-      if (m.sighting_reconstructed_photo) {
-        aiThumbs.push(`<div class="img-wrap" style="width:86px" data-zoom="${img(m.sighting_reconstructed_photo)}" data-cap="${esc(m.sighting_code || "#"+m.sighting_id)} · ${esc(t("aiSightSketchTitle"))}"><img src="${img(m.sighting_reconstructed_photo)}" alt="Sighting Sketch AI"><span class="enlarge-hint" style="font-size:.68rem">Sighting AI</span></div>`);
-      }
       return `<div class="card" style="margin-bottom:16px"><div class="match">
         <div>
           <div class="img-wrap" data-zoom="${img(m.case_photo)}" data-cap="${esc(m.case_code || "#"+m.case_id)} · ${esc(m.name)}">
@@ -1185,7 +1174,6 @@ async function matchesPane(p){
           <div class="facts" style="margin-top:8px"><strong>${esc(m.sighting_code || "#"+m.sighting_id)}</strong> ${m.sighting_is_sketch ? `<span class="pill pending">Sketch</span>` : ""}<br>
             ${esc(m.sighting_location)}<br>${esc(m.description||"")}<br>${esc(m.seen_at)}</div>
         </div></div>
-        ${aiThumbs.length ? `<div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);display:flex;align-items:center;gap:10px;flex-wrap:wrap"><small style="color:var(--muted);font-weight:600">${esc(t("aiVisualsHeading"))}:</small>${aiThumbs.join("")}</div>` : ""}
         ${m.status==="pending" ? `<div class="actions"><button class="btn ok small" data-a="verify" data-id="${m.id}">${esc(t("verifyNotifyBtn"))}</button>
           <button class="btn bad small" data-a="reject" data-id="${m.id}">${esc(t("rejectBtn"))}</button>
           <a class="btn ghost small" href="#/admin/report/${m.id}">${esc(t("viewReportBtn"))}</a></div>`
@@ -1401,7 +1389,7 @@ async function casesPane(p){
     const rows = await api(`/admin/cases?q=${encodeURIComponent(q.value)}&status=${encodeURIComponent(st.value)}`);
     const tb = document.getElementById("tb");
     tb.innerHTML = rows.length ? `<table><tr><th style="width:34px"><input type="checkbox" class="chk" id="chk-all" title="Select all"></th><th></th><th>Case ID</th><th>Name</th><th>Age</th><th>Last seen</th><th>Lang</th><th>Status</th><th>Registered</th></tr>
-      ${rows.map(c => `<tr style="cursor:pointer" data-id="${c.id}"><td onclick="event.stopPropagation()"><input type="checkbox" class="chk row-chk" data-id="${c.id}"></td><td onclick="event.stopPropagation()"><img src="${img(c.photo)}" alt="" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}"></td><td><strong>${esc(c.code || "#"+c.id)}</strong>${c.aged_photo ? ` <span class="pill pending" title="Age progressed">Aged AI</span>` : ""}${c.is_sketch ? ` <span class="pill Verified" title="Sketch input">Sketch</span>` : ""}</td><td>${esc(c.name)}</td><td>${c.age ?? "-"}${c.current_age != null && c.current_age !== c.age ? ` → ${c.current_age}` : ""}</td>
+      ${rows.map(c => `<tr style="cursor:pointer" data-id="${c.id}"><td onclick="event.stopPropagation()"><input type="checkbox" class="chk row-chk" data-id="${c.id}"></td><td onclick="event.stopPropagation()"><img src="${img(c.photo)}" alt="" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}"></td><td><strong>${esc(c.code || "#"+c.id)}</strong>${c.is_sketch ? ` <span class="pill Verified" title="Sketch input">Sketch</span>` : ""}</td><td>${esc(c.name)}</td><td>${c.age ?? "-"}${c.current_age != null && c.current_age !== c.age ? ` → ${c.current_age}` : ""}</td>
         <td>${esc(c.last_seen_location||"-")}</td><td><span class="pill">${(c.preferred_language||"en").toUpperCase()}</span></td><td><span class="pill ${esc(c.status)}">${esc(c.status)}</span></td><td>${esc(c.created_at)}</td></tr>`).join("")}</table>`
       : `<div class="empty">No cases found.</div>`;
     wireTableSelection(tb, "export-cases-btn", "cases", rows);
@@ -1424,11 +1412,17 @@ async function caseModal(id){
   m.innerHTML = `<div class="box"><div style="display:flex;gap:16px"><div class="img-wrap" style="width:140px;flex-shrink:0" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}"><img class="thumb" src="${img(c.photo)}" alt=""><span class="enlarge-hint">🔍</span></div>
     <div><h3>${esc(c.code || "#"+c.id)} · ${esc(c.name)}</h3><div class="facts">${c.age ?? "?"} yrs when missing${c.current_age != null ? ` (Est. now: ${c.current_age} yrs)` : ""} · ${esc(c.gender||"-")}<br>Missing since: ${esc(c.date_missing||"-")}${c.years_missing != null ? ` (${c.years_missing} yrs)` : ""}<br>
     Last seen: ${esc(c.last_seen_location||"-")}<br>Marks: ${esc(c.marks||"-")}<br>Sketch input: ${c.is_sketch ? "<strong>Yes</strong>" : "No"} · Alert Lang: <strong>${(c.preferred_language||"en") === "hi" ? "हिंदी (Hindi)" : "English"}</strong><br>Contact: ${esc(c.contact_name||"")} ${esc(c.contact_phone||"")} ${esc(c.contact_email||"")}</div></div></div>
-    ${aiBlocks.length ? `<div style="margin-top:14px;padding:10px;border:1px dashed var(--line);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">${esc(t("aiVisualsHeading"))}</div><div style="display:flex;gap:14px;flex-wrap:wrap">${aiBlocks.join("")}</div></div>` : ""}
+    ${aiBlocks.length ? `<div style="margin-top:14px"><button type="button" class="btn ghost small" id="reveal-ai-btn">📄 View Full AI Report Images (${aiBlocks.length})</button><div id="case-ai-panel" style="display:none;margin-top:10px;padding:10px;border:1px dashed var(--line);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">${esc(t("aiVisualsHeading"))}</div><div style="display:flex;gap:14px;flex-wrap:wrap">${aiBlocks.join("")}</div></div></div>` : ""}
     <label style="margin-top:14px">Status<select id="ns">${["Active","Under Investigation","Probable Match Found","Verified","Closed"].map(s=>`<option ${s===c.status?"selected":""}>${s}</option>`).join("")}</select></label>
     <h3 style="margin-top:16px">History</h3><ul class="timeline">${history.map(h=>`<li>${esc(h.event)}<small>${esc(h.actor)} · ${esc(h.created_at)}</small></li>`).join("")}</ul>
     <div class="actions"><button class="btn small" id="sv">Save status</button><button class="btn ok small" id="cp">📄 Poster + QR</button><button class="btn ghost small" id="cl">Close</button></div></div>`;
   document.body.appendChild(m);
+  const revBtn = m.querySelector("#reveal-ai-btn");
+  if (revBtn) revBtn.onclick = () => {
+    const pan = m.querySelector("#case-ai-panel");
+    if (pan) pan.style.display = "block";
+    revBtn.style.display = "none";
+  };
   m.onclick = e => { if (e.target===m) m.remove(); };
   m.querySelector("#cl").onclick = () => m.remove();
   m.querySelector("#cp").onclick = () => {
@@ -1566,7 +1560,8 @@ async function reportDetailPage(matchId){
               <img class="thumb" style="max-height:260px" src="${img(c.aged_photo)}" alt="Age progressed">
               <span class="enlarge-hint">${esc(t("clickEnlarge"))}</span>
             </div>
-            ${c.age_engine ? `<small style="color:var(--muted)">Engine: ${esc(c.age_engine)}</small>` : ""}
+            ${c.age_engine ? `<small style="display:block;color:var(--muted);margin-top:4px">Age Model: ${esc(c.age_engine)}</small>` : ""}
+            ${m.aged_score != null ? `<div style="margin-top:4px"><span class="pill ${m.aged_score >= 60 ? "Verified" : "pending"}">Face Model Verified on Aged Image: ${m.aged_score}% (dist ${Number(m.aged_distance).toFixed(4)})</span></div>` : ""}
           </div>` : ""}
           ${c && c.reconstructed_photo ? `<div>
             <div style="font-weight:600;margin-bottom:6px">${esc(t("aiCaseSketchTitle"))}</div>

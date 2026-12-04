@@ -69,7 +69,13 @@ def _get_trained_sketch_model():
 
 
 def detect_if_sketch(image_path: str, user_marked: bool = False) -> tuple[bool, dict]:
-    """Identify whether an uploaded image is a pencil/forensic sketch or a photograph."""
+    """Identify whether an uploaded image is a pencil/forensic sketch or a photograph.
+
+    Uses spatial chroma variance (Hasler-Susstrunk colorfulness on the center subject & full
+    frame) to rule out real color portraits while allowing slightly warm/cream-paper camera
+    captures of sketches, then inspects center-crop tonal concentration and stroke edges to
+    separate sketches from black-and-white / passport photographs.
+    """
     if user_marked:
         return True, {"reason": "user_marked"}
 
@@ -77,27 +83,61 @@ def detect_if_sketch(image_path: str, user_marked: bool = False) -> tuple[bool, 
     if bgr is None:
         return False, {"reason": "unreadable"}
 
-    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    h, w = gray.shape
+    cy1, cy2, cx1, cx2 = int(h * 0.18), int(h * 0.82), int(w * 0.18), int(w * 0.82)
+    center_rgb = rgb[cy1:cy2, cx1:cx2].astype(np.float32)
+    full_rgb = rgb.astype(np.float32)
 
-    mean_sat = float(hsv[..., 1].mean())
-    p95_sat = float(np.percentile(hsv[..., 1], 95))
-    bright_paper_ratio = float(np.mean(gray > 220))
-    midtone_ratio = float(np.mean((gray >= 55) & (gray <= 195)))
-    edges = cv2.Canny(gray, 50, 150)
-    edge_ratio = float(np.mean(edges > 0))
+    rg_c = center_rgb[..., 0] - center_rgb[..., 1]
+    yb_c = 0.5 * (center_rgb[..., 0] + center_rgb[..., 1]) - center_rgb[..., 2]
+    cf_center = float(np.sqrt(rg_c.std() ** 2 + yb_c.std() ** 2))
 
-    # Color photos have significant chromatic saturation
-    is_monochrome = mean_sat < 14.0 and p95_sat < 32.0
-    # Pencil/charcoal/contour sketches have high paper-white ratio or strong sparse strokes
-    is_sketch_like = is_monochrome and (bright_paper_ratio > 0.34 or (midtone_ratio < 0.35 and edge_ratio > 0.02))
+    rg_w = full_rgb[..., 0] - full_rgb[..., 1]
+    yb_w = 0.5 * (full_rgb[..., 0] + full_rgb[..., 1]) - full_rgb[..., 2]
+    cf_std = float(np.sqrt(rg_w.std() ** 2 + yb_w.std() ** 2))
 
-    return bool(is_sketch_like), {
-        "mean_sat": round(mean_sat, 2),
-        "p95_sat": round(p95_sat, 2),
-        "bright_paper_ratio": round(bright_paper_ratio, 3),
-        "edge_ratio": round(edge_ratio, 3),
+    diag = {
+        "cf_center": round(cf_center, 2),
+        "cf_std": round(cf_std, 2),
     }
+
+    # Any real color photo (even on a plain white background) has strong local chroma variance
+    if cf_center >= 12.0 or cf_std >= 14.0:
+        return False, diag
+
+    # Monochrome / low-colorfulness image: distinguish sketches from grayscale photos using center region
+    cg = gray[cy1:cy2, cx1:cx2]
+    hist_c = cv2.calcHist([cg], [0], None, [32], [0, 256]).ravel() / max(cg.size, 1)
+    top3_center = float(np.sort(hist_c)[-3:].sum())
+
+    hist_w = cv2.calcHist([gray], [0], None, [32], [0, 256]).ravel() / max(gray.size, 1)
+    top3_whole = float(np.sort(hist_w)[-3:].sum())
+
+    f32 = cg.astype(np.float32)
+    mean_local = cv2.blur(f32, (7, 7))
+    lstd = np.sqrt(np.maximum(cv2.blur(f32 * f32, (7, 7)) - mean_local * mean_local, 0.0))
+    p90_std = float(np.percentile(lstd, 90))
+
+    gx = cv2.Sobel(f32, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(f32, cv2.CV_32F, 0, 1, ksize=3)
+    gmag = np.sqrt(gx * gx + gy * gy)
+    grad_ratio = float(np.percentile(gmag, 90)) / (float(np.percentile(gmag, 50)) + 1.0)
+
+    is_sketch_like = (
+        (top3_center >= 0.55 and grad_ratio >= 5.0)
+        or (top3_whole >= 0.68 and p90_std >= 15.0)
+        or (p90_std >= 13.5 and top3_center >= 0.34 and grad_ratio >= 4.2)
+    )
+
+    diag.update({
+        "top3_center": round(top3_center, 3),
+        "top3_whole": round(top3_whole, 3),
+        "p90_std": round(p90_std, 2),
+        "grad_ratio": round(grad_ratio, 2),
+    })
+    return bool(is_sketch_like), diag
 
 
 def _detect_face_box_haar(rgb_img: np.ndarray) -> tuple[int, int, int, int] | None:
