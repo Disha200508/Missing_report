@@ -35,17 +35,28 @@ from notifier import (
     is_fast2sms_configured,
 )
 from pdf_export import build_match_report_pdf, build_records_table_pdf, haversine_km
+from age_engine import compute_age_metadata, generate_aged_face
+from sketch_engine import (
+    detect_if_sketch,
+    embed_sketch_and_photo,
+    reconstruct_photo_from_sketch,
+    sketch_distance,
+)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(HERE, "uploads")
 DATA_DIR = os.environ.get("DATA_DIR") or os.path.join(HERE, "data")
 MISSING_DIR = os.path.join(DATA_DIR, "missing_persons")
 SIGHTING_DIR = os.path.join(DATA_DIR, "sightings")
+AGED_DIR = os.path.join(DATA_DIR, "aged")
+RECONSTRUCTED_DIR = os.path.join(DATA_DIR, "reconstructed")
 SQLITE_PATH = os.path.join(HERE, "mpis.db")
 FRONTEND_DIR = os.path.join(HERE, "..", "frontend")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(MISSING_DIR, exist_ok=True)
 os.makedirs(SIGHTING_DIR, exist_ok=True)
+os.makedirs(AGED_DIR, exist_ok=True)
+os.makedirs(RECONSTRUCTED_DIR, exist_ok=True)
 
 app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path="")
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -247,13 +258,25 @@ def save_photo(file_storage, subdir="missing_persons"):
     return f"{subdir}/{filename}"
 
 def resolve_photo_path(photo_ref):
-    """Resolve a stored photo reference safely across missing_persons, sightings, or legacy uploads."""
+    """Resolve a stored photo reference safely across category folders."""
     norm = (photo_ref or "").replace("\\", "/").lstrip("/")
     if norm.startswith("missing_persons/"):
         return MISSING_DIR, os.path.basename(norm)
     if norm.startswith("sightings/"):
         return SIGHTING_DIR, os.path.basename(norm)
+    if norm.startswith("aged/"):
+        return AGED_DIR, os.path.basename(norm)
+    if norm.startswith("reconstructed/"):
+        return RECONSTRUCTED_DIR, os.path.basename(norm)
     return UPLOAD_DIR, os.path.basename(norm)
+
+def save_generated_bytes(jpg_bytes: bytes, subdir: str) -> str:
+    target_dir = AGED_DIR if subdir == "aged" else RECONSTRUCTED_DIR
+    os.makedirs(target_dir, exist_ok=True)
+    fname = uuid.uuid4().hex + ".jpg"
+    with open(os.path.join(target_dir, fname), "wb") as f:
+        f.write(jpg_bytes)
+    return f"{subdir}/{fname}"
 
 def save_record_json(kind, record_id, payload):
     """Persist structured JSON record inside the separate missing_persons or sightings folder."""
@@ -276,19 +299,19 @@ def read_photo_bytes(photo_ref):
 def to_vec(vec):   return np.asarray(vec, dtype="float32").tolist()
 def from_vec(arr): return np.asarray(arr, dtype="float32")
 
-def embed_photo(photo_ref):
+def embed_photo(photo_ref, is_sketch=False):
     from face_engine import NoFaceError
     folder, fname = resolve_photo_path(photo_ref)
     full_path = os.path.join(folder, fname)
     try:
-        return get_engine().embed(full_path)
+        return embed_sketch_and_photo(full_path, is_sketch=is_sketch, face_engine=get_engine())
     except NoFaceError:
         if os.path.exists(full_path):
             try:
                 os.remove(full_path)
             except OSError:
                 pass
-        raise ValueError("No face could be detected in that photo. Please upload a clearer, front-facing photo.")
+        raise ValueError("No face could be detected in that image. Please upload a clearer, front-facing photo or sketch.")
     except Exception as e:
         if os.path.exists(full_path):
             try:
@@ -344,56 +367,105 @@ def notify(match_id, case_doc, message, subject=None):
     return results
 
 def create_matches(case_id=None, sighting_id=None):
-    """Compare a new case against all sightings (or a new sighting against all non-closed cases)."""
+    """Compare cases & sightings across standard, age-progressed (>5 yrs), and sketch<->photo embeddings."""
     d, eng = db(), get_engine()
     created = 0
     if case_id is not None:
-        base_doc = d.missing_persons.find_one({"id": int(case_id)}, {"embedding": 1, "code": 1})
+        base_doc = d.missing_persons.find_one(
+            {"id": int(case_id)},
+            {"embedding": 1, "aged_embedding": 1, "sketch_embedding": 1, "is_sketch": 1, "code": 1},
+        )
         if not base_doc or not base_doc.get("embedding"):
             return 0
-        base = from_vec(base_doc["embedding"])
-        others = list(d.sightings.find({"embedding": {"$exists": True, "$ne": None}}, {"id": 1, "code": 1, "embedding": 1}))
+        others = list(d.sightings.find(
+            {"embedding": {"$exists": True, "$ne": None}},
+            {"id": 1, "code": 1, "embedding": 1, "sketch_embedding": 1, "is_sketch": 1},
+        ))
     else:
-        base_doc = d.sightings.find_one({"id": int(sighting_id)}, {"embedding": 1, "code": 1})
+        base_doc = d.sightings.find_one(
+            {"id": int(sighting_id)},
+            {"embedding": 1, "sketch_embedding": 1, "is_sketch": 1, "code": 1},
+        )
         if not base_doc or not base_doc.get("embedding"):
             return 0
-        base = from_vec(base_doc["embedding"])
-        others = list(d.missing_persons.find({"status": {"$ne": "Closed"}, "embedding": {"$exists": True, "$ne": None}}, {"id": 1, "code": 1, "embedding": 1}))
+        others = list(d.missing_persons.find(
+            {"status": {"$ne": "Closed"}, "embedding": {"$exists": True, "$ne": None}},
+            {"id": 1, "code": 1, "embedding": 1, "aged_embedding": 1, "sketch_embedding": 1, "is_sketch": 1},
+        ))
 
     for o in others:
         if not o.get("embedding"):
             continue
-        dist = eng.distance(base, from_vec(o["embedding"]))
-        if dist < eng.threshold:
-            if case_id is not None:
-                c_id, s_id = int(case_id), int(o["id"])
-                s_code = o.get("code") or f"#{s_id}"
-            else:
-                c_id, s_id = int(o["id"]), int(sighting_id)
-                s_code = base_doc.get("code") or f"#{s_id}"
-            if d.matches.find_one({"case_id": c_id, "sighting_id": s_id}, {"_id": 1}):
-                continue
-            sc = eng.score(dist)
-            try:
-                d.matches.insert_one({
-                    "id": next_id(d, "matches"),
-                    "case_id": c_id,
-                    "sighting_id": s_id,
-                    "distance": float(dist),
-                    "score": int(sc),
-                    "status": "pending",
-                    "reviewed_by": None,
-                    "reviewed_at": None,
-                    "created_at": now(),
-                })
-            except DuplicateKeyError:
-                continue
-            created += 1
-            log(c_id, f"Probable match flagged with sighting {s_code} ({sc}% confidence)")
-            d.missing_persons.update_one(
-                {"id": c_id, "status": {"$in": ["Active", "Under Investigation"]}},
-                {"$set": {"status": "Probable Match Found", "updated_at": now()}},
-            )
+        case_doc = base_doc if case_id is not None else o
+        sight_doc = o if case_id is not None else base_doc
+        c_id = int(case_id) if case_id is not None else int(o["id"])
+        s_id = int(o["id"]) if case_id is not None else int(sighting_id)
+        s_code = sight_doc.get("code") or f"#{s_id}"
+
+        c_emb = from_vec(case_doc["embedding"])
+        s_emb = from_vec(sight_doc["embedding"])
+        use_sketch = bool(case_doc.get("is_sketch") or sight_doc.get("is_sketch"))
+
+        matched_via = "direct"
+        best_dist = None
+        best_score = None
+        is_hit = False
+
+        if use_sketch:
+            cv_sk = from_vec(case_doc.get("sketch_embedding") or case_doc["embedding"])
+            sv_sk = from_vec(sight_doc.get("sketch_embedding") or sight_doc["embedding"])
+            dist_sk, thr_sk, sc_sk = sketch_distance(cv_sk, sv_sk)
+            if dist_sk < thr_sk:
+                is_hit = True
+                best_dist, best_score = dist_sk, sc_sk
+                matched_via = "sketch"
+            if case_doc.get("aged_embedding") and not is_hit:
+                d_ag, thr_ag, sc_ag = sketch_distance(from_vec(case_doc["aged_embedding"]), sv_sk)
+                if d_ag < thr_ag:
+                    is_hit = True
+                    best_dist, best_score = d_ag, sc_ag
+                    matched_via = "sketch_aged"
+        else:
+            dist_orig = eng.distance(c_emb, s_emb)
+            best_dist = dist_orig
+            if case_doc.get("aged_embedding"):
+                dist_aged = eng.distance(from_vec(case_doc["aged_embedding"]), s_emb)
+                if dist_aged < dist_orig:
+                    best_dist = dist_aged
+                    matched_via = "age_progressed"
+            if best_dist < eng.threshold:
+                is_hit = True
+                best_score = eng.score(best_dist)
+
+        if not is_hit:
+            continue
+        if d.matches.find_one({"case_id": c_id, "sighting_id": s_id}, {"_id": 1}):
+            continue
+        try:
+            d.matches.insert_one({
+                "id": next_id(d, "matches"),
+                "case_id": c_id,
+                "sighting_id": s_id,
+                "distance": float(best_dist),
+                "score": int(best_score),
+                "matched_via": matched_via,
+                "status": "pending",
+                "reviewed_by": None,
+                "reviewed_at": None,
+                "created_at": now(),
+            })
+        except DuplicateKeyError:
+            continue
+        created += 1
+        via_txt = (
+            " (via cross-modal sketch match)" if "sketch" in matched_via
+            else (" (via age-progressed image)" if matched_via == "age_progressed" else "")
+        )
+        log(c_id, f"Probable match flagged with sighting {s_code} ({best_score}% confidence){via_txt}")
+        d.missing_persons.update_one(
+            {"id": c_id, "status": {"$in": ["Active", "Under Investigation"]}},
+            {"$set": {"status": "Probable Match Found", "updated_at": now()}},
+        )
     return created
 
 # ---------------------------------------------------------------- public API
@@ -466,22 +538,78 @@ def register_case():
             age = int(f["age"])
             assert 0 <= age <= 120
         except Exception:
-            return err("Age must be a number between 0 and 120")
+            return err("Age when missing must be a number between 0 and 120")
+    current_age_input = None
+    if f.get("current_age"):
+        try:
+            current_age_input = int(f["current_age"])
+            assert 0 <= current_age_input <= 120
+        except Exception:
+            return err("Current age must be a number between 0 and 120")
+
+    date_missing = clean(f.get("date_missing"), 20)
+    age_meta = compute_age_metadata(date_missing, age, current_age_input)
+
     phone = clean(f.get("contact_phone"), 20)
     email = clean(f.get("contact_email"), 120)
     pref_lang = normalize_lang(f.get("preferred_language"))
     lat = parse_coord(f.get("latitude"), -90.0, 90.0)
     lng = parse_coord(f.get("longitude"), -180.0, 180.0)
+    user_marked_sketch = str(f.get("is_sketch") or "").lower() in ("1", "true", "yes", "on")
+
     if not phone and not email:
         return err("Please give a phone number or email so we can contact you if a match is verified")
     if phone and not re.fullmatch(r"[+\d][\d\s\-]{6,18}", phone): return err("Phone number looks invalid")
     if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email): return err("Email looks invalid")
     try:
         photo = save_photo(request.files.get("photo"), "missing_persons")
-        emb = embed_photo(photo)
+        folder, fname = resolve_photo_path(photo)
+        full_path = os.path.join(folder, fname)
+        is_sketch, _ = detect_if_sketch(full_path, user_marked=user_marked_sketch)
+        emb, sk_emb = embed_photo(photo, is_sketch=is_sketch)
         photo_bytes = read_photo_bytes(photo)
     except (ValueError, RuntimeError) as e:
         return err(str(e))
+
+    # Investigator-only generated visualizations
+    reconstructed_photo = None
+    reconstructed_photo_bytes = None
+    sketch_engine_name = None
+    if is_sketch:
+        try:
+            rec_bytes, sketch_engine_name = reconstruct_photo_from_sketch(full_path)
+            reconstructed_photo = save_generated_bytes(rec_bytes, "reconstructed")
+            reconstructed_photo_bytes = Binary(rec_bytes)
+        except Exception as e:
+            print(f"[warn] Sketch reconstruction failed: {e}")
+
+    aged_photo = None
+    aged_photo_bytes = None
+    aged_embedding = None
+    age_engine_name = None
+    if age_meta["should_age_progress"]:
+        try:
+            src_for_aging = (
+                os.path.join(RECONSTRUCTED_DIR, os.path.basename(reconstructed_photo))
+                if reconstructed_photo
+                else full_path
+            )
+            ag_bytes, age_engine_name = generate_aged_face(
+                src_for_aging,
+                est_age=age,
+                target_age=age_meta["estimated_current_age"],
+                years_missing=age_meta["years_missing"],
+            )
+            aged_photo = save_generated_bytes(ag_bytes, "aged")
+            aged_photo_bytes = Binary(ag_bytes)
+            ag_full = os.path.join(AGED_DIR, os.path.basename(aged_photo))
+            try:
+                aged_embedding = to_vec(get_engine().embed(ag_full))
+            except Exception:
+                aged_embedding = None
+        except Exception as e:
+            print(f"[warn] Age progression failed: {e}")
+
     d = db()
     case_id = next_id(d, "missing_persons")
     ts = now()
@@ -492,11 +620,13 @@ def register_case():
         "code": case_code,
         "name": name,
         "age": age,
+        "current_age": age_meta["estimated_current_age"],
+        "years_missing": age_meta["years_missing"],
         "gender": clean(f.get("gender"), 20),
         "last_seen_location": clean(f.get("last_seen_location")),
         "latitude": lat,
         "longitude": lng,
-        "date_missing": clean(f.get("date_missing"), 20),
+        "date_missing": date_missing,
         "marks": clean(f.get("marks"), 500),
         "contact_name": clean(f.get("contact_name"), 100),
         "contact_phone": phone,
@@ -506,12 +636,26 @@ def register_case():
         "photo": photo,
         "photo_bytes": photo_bytes,
         "embedding": to_vec(emb),
+        "sketch_embedding": to_vec(sk_emb) if sk_emb is not None else None,
+        "is_sketch": bool(is_sketch),
+        "reconstructed_photo": reconstructed_photo,
+        "reconstructed_photo_bytes": reconstructed_photo_bytes,
+        "sketch_engine": sketch_engine_name,
+        "aged_photo": aged_photo,
+        "aged_photo_bytes": aged_photo_bytes,
+        "aged_embedding": aged_embedding,
+        "aged_target_age": age_meta["estimated_current_age"] if aged_photo else None,
+        "age_engine": age_engine_name,
         "status": "Active",
         "created_at": ts,
         "updated_at": ts,
     }
     d.missing_persons.insert_one(doc)
     log(case_id, f"Case {case_code} registered (alert language: {pref_lang.upper()})")
+    if is_sketch:
+        log(case_id, f"Sketch upload identified — investigator preview generated ({sketch_engine_name})")
+    if aged_photo:
+        log(case_id, f"Missing {age_meta['years_missing']} yrs (>5 yrs) — age-progressed image generated for est. age {age_meta['estimated_current_age']} ({age_engine_name})")
     reg_email_status, reg_email_err = "not_provided", None
     if email:
         try:
@@ -551,13 +695,29 @@ def report_sighting():
     report_lang = normalize_lang(f.get("report_language"))
     lat = parse_coord(f.get("latitude"), -90.0, 90.0)
     lng = parse_coord(f.get("longitude"), -180.0, 180.0)
+    user_marked_sketch = str(f.get("is_sketch") or "").lower() in ("1", "true", "yes", "on")
     if not location: return err("Please tell us where the person was seen")
     try:
         photo = save_photo(request.files.get("photo"), "sightings")
-        emb = embed_photo(photo)
+        folder, fname = resolve_photo_path(photo)
+        full_path = os.path.join(folder, fname)
+        is_sketch, _ = detect_if_sketch(full_path, user_marked=user_marked_sketch)
+        emb, sk_emb = embed_photo(photo, is_sketch=is_sketch)
         photo_bytes = read_photo_bytes(photo)
     except (ValueError, RuntimeError) as e:
         return err(str(e))
+
+    reconstructed_photo = None
+    reconstructed_photo_bytes = None
+    sketch_engine_name = None
+    if is_sketch:
+        try:
+            rec_bytes, sketch_engine_name = reconstruct_photo_from_sketch(full_path)
+            reconstructed_photo = save_generated_bytes(rec_bytes, "reconstructed")
+            reconstructed_photo_bytes = Binary(rec_bytes)
+        except Exception as e:
+            print(f"[warn] Sighting sketch reconstruction failed: {e}")
+
     d = db()
     sighting_id = next_id(d, "sightings")
     ts = now()
@@ -575,6 +735,11 @@ def report_sighting():
         "photo": photo,
         "photo_bytes": photo_bytes,
         "embedding": to_vec(emb),
+        "sketch_embedding": to_vec(sk_emb) if sk_emb is not None else None,
+        "is_sketch": bool(is_sketch),
+        "reconstructed_photo": reconstructed_photo,
+        "reconstructed_photo_bytes": reconstructed_photo_bytes,
+        "sketch_engine": sketch_engine_name,
         "created_at": ts,
     }
     d.sightings.insert_one(doc)
@@ -813,6 +978,16 @@ def overview():
         "sightings": d.sightings.count_documents({}),
     })
 
+ADMIN_OMIT = {
+    "_id": 0,
+    "embedding": 0,
+    "aged_embedding": 0,
+    "sketch_embedding": 0,
+    "photo_bytes": 0,
+    "aged_photo_bytes": 0,
+    "reconstructed_photo_bytes": 0,
+}
+
 @app.get("/api/admin/cases")
 @admin_required
 def admin_cases():
@@ -826,14 +1001,14 @@ def admin_cases():
         flt["$or"] = ors
     if status:
         flt["status"] = status
-    rows = db().missing_persons.find(flt, {"_id": 0, "embedding": 0, "photo_bytes": 0}).sort("id", -1).limit(300)
+    rows = db().missing_persons.find(flt, ADMIN_OMIT).sort("id", -1).limit(300)
     return jsonify(list(rows))
 
 @app.get("/api/admin/cases/<int:case_id>")
 @admin_required
 def admin_case(case_id):
     d = db()
-    r = d.missing_persons.find_one({"id": case_id}, {"_id": 0, "embedding": 0, "photo_bytes": 0})
+    r = d.missing_persons.find_one({"id": case_id}, ADMIN_OMIT)
     if not r: return err("Not found", 404)
     hist = list(d.history.find({"case_id": case_id}, {"_id": 0, "event": 1, "actor": 1, "created_at": 1}).sort("id", 1))
     return jsonify({"case": r, "history": hist})
@@ -860,8 +1035,8 @@ def admin_matches():
         return jsonify([])
     case_ids = list({m["case_id"] for m in m_rows})
     sighting_ids = list({m["sighting_id"] for m in m_rows})
-    cases = {c["id"]: c for c in d.missing_persons.find({"id": {"$in": case_ids}}, {"_id": 0, "embedding": 0, "photo_bytes": 0})}
-    sightings = {s["id"]: s for s in d.sightings.find({"id": {"$in": sighting_ids}}, {"_id": 0, "embedding": 0, "photo_bytes": 0})}
+    cases = {c["id"]: c for c in d.missing_persons.find({"id": {"$in": case_ids}}, ADMIN_OMIT)}
+    sightings = {s["id"]: s for s in d.sightings.find({"id": {"$in": sighting_ids}}, ADMIN_OMIT)}
     out = []
     for m in m_rows:
         c = cases.get(m["case_id"])
@@ -870,26 +1045,34 @@ def admin_matches():
             continue
         out.append({
             "id": m["id"], "score": m["score"], "distance": m["distance"], "status": m["status"],
+            "matched_via": m.get("matched_via") or "direct",
             "created_at": m["created_at"], "reviewed_by": m.get("reviewed_by"), "reviewed_at": m.get("reviewed_at"),
             "case_id": c["id"], "case_code": c.get("code") or f"#{c['id']}", "name": c["name"], "age": c.get("age"), "gender": c.get("gender"),
+            "current_age": c.get("current_age"), "years_missing": c.get("years_missing"),
             "last_seen_location": c.get("last_seen_location"), "case_photo": c["photo"],
+            "aged_photo": c.get("aged_photo"), "aged_target_age": c.get("aged_target_age"), "age_engine": c.get("age_engine"),
+            "is_sketch": bool(c.get("is_sketch")), "reconstructed_photo": c.get("reconstructed_photo"),
             "case_lat": c.get("latitude"), "case_lng": c.get("longitude"),
             "contact_name": c.get("contact_name"), "contact_phone": c.get("contact_phone"), "contact_email": c.get("contact_email"),
             "preferred_language": normalize_lang(c.get("preferred_language")),
             "sighting_id": s["id"], "sighting_code": s.get("code") or f"#{s['id']}", "sighting_location": s["location"], "description": s.get("description"),
+            "sighting_is_sketch": bool(s.get("is_sketch")), "sighting_reconstructed_photo": s.get("reconstructed_photo"),
             "sighting_lat": s.get("latitude"), "sighting_lng": s.get("longitude"),
             "gps_distance_km": haversine_km(c.get("latitude"), c.get("longitude"), s.get("latitude"), s.get("longitude")),
             "seen_at": s["created_at"], "sighting_photo": s["photo"],
         })
     return jsonify(out)
 
-def _load_photo_bytes_for_doc(doc):
+def _load_photo_bytes_for_doc(doc, key_photo="photo", key_bytes="photo_bytes"):
     if not doc:
         return None
-    if doc.get("photo_bytes"):
-        return bytes(doc["photo_bytes"])
-    if doc.get("photo"):
-        return read_photo_bytes(doc["photo"])
+    if doc.get(key_bytes):
+        return bytes(doc[key_bytes])
+    if doc.get(key_photo):
+        try:
+            return bytes(read_photo_bytes(doc[key_photo]))
+        except Exception:
+            return None
     return None
 
 @app.get("/api/admin/matches/<int:mid>")
@@ -899,8 +1082,8 @@ def admin_match_detail(mid):
     d = db()
     m = d.matches.find_one({"id": mid}, {"_id": 0})
     if not m: return err("Match not found", 404)
-    c = d.missing_persons.find_one({"id": m["case_id"]}, {"_id": 0, "embedding": 0, "photo_bytes": 0})
-    s = d.sightings.find_one({"id": m["sighting_id"]}, {"_id": 0, "embedding": 0, "photo_bytes": 0})
+    c = d.missing_persons.find_one({"id": m["case_id"]}, ADMIN_OMIT)
+    s = d.sightings.find_one({"id": m["sighting_id"]}, ADMIN_OMIT)
     hist = list(d.history.find({"case_id": m["case_id"]}, {"_id": 0, "event": 1, "actor": 1, "created_at": 1}).sort("id", 1))
     notifs = list(d.notifications.find({"match_id": mid}, {"_id": 0}).sort("id", -1))
     gps_km = haversine_km(
@@ -916,13 +1099,21 @@ def admin_match_pdf(mid):
     d = db()
     m = d.matches.find_one({"id": mid}, {"_id": 0})
     if not m: return err("Match not found", 404)
-    c = d.missing_persons.find_one({"id": m["case_id"]}, {"_id": 0, "embedding": 0})
-    s = d.sightings.find_one({"id": m["sighting_id"]}, {"_id": 0, "embedding": 0})
+    c = d.missing_persons.find_one({"id": m["case_id"]}, {"_id": 0, "embedding": 0, "aged_embedding": 0, "sketch_embedding": 0})
+    s = d.sightings.find_one({"id": m["sighting_id"]}, {"_id": 0, "embedding": 0, "sketch_embedding": 0})
     hist = list(d.history.find({"case_id": m["case_id"]}, {"_id": 0, "event": 1, "actor": 1, "created_at": 1}).sort("id", 1))
     notifs = list(d.notifications.find({"match_id": mid}, {"_id": 0}).sort("id", -1))
     c_bytes = _load_photo_bytes_for_doc(c)
     s_bytes = _load_photo_bytes_for_doc(s)
-    pdf_bytes = build_match_report_pdf(m, c, s, hist, notifs, c_bytes, s_bytes, now())
+    aged_bytes = _load_photo_bytes_for_doc(c, "aged_photo", "aged_photo_bytes")
+    rec_c_bytes = _load_photo_bytes_for_doc(c, "reconstructed_photo", "reconstructed_photo_bytes")
+    rec_s_bytes = _load_photo_bytes_for_doc(s, "reconstructed_photo", "reconstructed_photo_bytes")
+    pdf_bytes = build_match_report_pdf(
+        m, c, s, hist, notifs, c_bytes, s_bytes, now(),
+        aged_photo_bytes=aged_bytes,
+        case_reconstructed_bytes=rec_c_bytes,
+        sighting_reconstructed_bytes=rec_s_bytes,
+    )
     return Response(
         pdf_bytes,
         mimetype="application/pdf",
@@ -1012,19 +1203,22 @@ def resend_match_alert(mid):
 @app.get("/api/admin/sightings")
 @admin_required
 def admin_sightings():
-    rows = db().sightings.find({}, {"_id": 0, "embedding": 0, "photo_bytes": 0}).sort("id", -1).limit(200)
+    rows = db().sightings.find({}, ADMIN_OMIT).sort("id", -1).limit(200)
     return jsonify(list(rows))
 
 CASE_EXPORT_FIELDS = [
     ("code", "Case ID"),
     ("name", "Name"),
-    ("age", "Age"),
+    ("age", "Age When Missing"),
+    ("current_age", "Current Age"),
+    ("years_missing", "Years Missing"),
     ("gender", "Gender"),
     ("date_missing", "Date Missing"),
     ("last_seen_location", "Last Seen Location"),
     ("latitude", "Latitude"),
     ("longitude", "Longitude"),
     ("marks", "Identifying Marks"),
+    ("is_sketch", "Sketch Uploaded"),
     ("contact_name", "Contact Name"),
     ("contact_phone", "Contact Phone"),
     ("contact_email", "Contact Email"),
@@ -1040,6 +1234,7 @@ SIGHTING_EXPORT_FIELDS = [
     ("latitude", "Latitude"),
     ("longitude", "Longitude"),
     ("description", "Description"),
+    ("is_sketch", "Sketch Uploaded"),
     ("reporter_name", "Reporter Name"),
     ("reporter_contact", "Reporter Contact"),
     ("report_language", "Report Language"),
@@ -1093,7 +1288,7 @@ def admin_export(kind):
         clean_ids = [int(x) for x in req_ids if str(x).isdigit()]
         if clean_ids:
             flt["id"] = {"$in": clean_ids}
-    rows = list(coll.find(flt, {"_id": 0, "embedding": 0, "photo_bytes": 0, "poster_token": 0}).sort("id", -1).limit(1000))
+    rows = list(coll.find(flt, ADMIN_OMIT).sort("id", -1).limit(1000))
     for r in rows:
         if not r.get("code"):
             r["code"] = f"#{r['id']}"
@@ -1142,18 +1337,23 @@ def admin_notifications():
 @app.get("/api/admin/images/<path:name>")
 @admin_required
 def image(name):
-    # photos of missing people are sensitive: only logged-in staff can view them
+    # photos and investigator-generated visuals are sensitive: only logged-in staff can view them
     folder, fname = resolve_photo_path(name)
     if os.path.isfile(os.path.join(folder, fname)):
         return send_from_directory(folder, fname)
     norm = (name or "").replace("\\", "/").lstrip("/")
     d = db()
-    doc = (
-        d.missing_persons.find_one({"photo": norm}, {"photo_bytes": 1})
-        or d.sightings.find_one({"photo": norm}, {"photo_bytes": 1})
-    )
-    if doc and doc.get("photo_bytes"):
-        return Response(bytes(doc["photo_bytes"]), mimetype="image/jpeg")
+    checks = [
+        (d.missing_persons, "photo", "photo_bytes"),
+        (d.sightings, "photo", "photo_bytes"),
+        (d.missing_persons, "aged_photo", "aged_photo_bytes"),
+        (d.missing_persons, "reconstructed_photo", "reconstructed_photo_bytes"),
+        (d.sightings, "reconstructed_photo", "reconstructed_photo_bytes"),
+    ]
+    for coll, path_field, bytes_field in checks:
+        doc = coll.find_one({path_field: norm}, {bytes_field: 1})
+        if doc and doc.get(bytes_field):
+            return Response(bytes(doc[bytes_field]), mimetype="image/jpeg")
     return err("Image not found", 404)
 
 @app.errorhandler(413)

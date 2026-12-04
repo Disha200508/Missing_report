@@ -25,6 +25,11 @@ RUN pip install --no-cache-dir -r ./backend/requirements.txt --extra-index-url h
 COPY backend ./backend
 COPY frontend ./frontend
 COPY face_model.pt ./face_model.pt
+COPY sketch_face_match.py ./sketch_face_match.py
+COPY Age_progression ./Age_progression
+
+# Optionally pre-fetch pretrained HRFAE checkpoint during Docker build (non-fatal if mirror is slow)
+RUN python -c "import os, urllib.request; dst='/app/Age_progression/external/HRFAE/logs/001/checkpoint'; os.makedirs(os.path.dirname(dst), exist_ok=True); urllib.request.urlretrieve('https://partage.imt.fr/index.php/s/7DzqFHQggfJDw79/download', dst)" || true
 
 EXPOSE 5000
 

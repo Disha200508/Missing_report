@@ -185,6 +185,24 @@ const I18N = {
     exportNoneCols: "Clear",
     exportNowBtn: "⬇ Download Export",
     exportEmptyErr: "Please choose at least one column and one format.",
+    ageWhenMissing: "Age when missing",
+    currentAgeLabel: "What is their current age?",
+    currentAgeHint: "Auto-estimated from age when missing & date missing; adjust if known.",
+    dateMissingQuestion: "When did they go missing?",
+    yearsMissingPrefix: "Missing duration:",
+    yearsSuffix: "years",
+    ageProgActiveNote: "Missing more than 5 years: our AI will generate an age-progressed image (visible strictly to investigators in reports) to improve matching.",
+    ageProgSkipNote: "Missing 5 years or less: standard photo matching will be used (age progression applies only above 5 years).",
+    sketchCheckLabel: "This uploaded image is a hand-drawn / forensic sketch",
+    sketchAutoHint: "Our system also checks automatically whether an uploaded image is a sketch and generates a reconstructed view only for investigators.",
+    aiVisualsHeading: "Investigator-Only AI Generated Visuals (Confidential)",
+    aiAgedTitle: "AI Age-Progressed Estimate",
+    aiCaseSketchTitle: "Case Sketch Reconstruction",
+    aiSightSketchTitle: "Sighting Sketch Reconstruction",
+    viaDirect: "Direct Photo Match",
+    viaAged: "Matched via AI Age Progression (>5 yrs)",
+    viaSketch: "Matched via Sketch-to-Face AI",
+    viaSketchAged: "Matched via Sketch + Age Progression",
   },
   hi: {
     pageTitle: "MPIS – लापता व्यक्ति पहचान प्रणाली",
@@ -368,6 +386,24 @@ const I18N = {
     exportNoneCols: "हटाएं",
     exportNowBtn: "⬇ एक्सपोर्ट डाउनलोड करें",
     exportEmptyErr: "कृपया कम से कम एक कॉलम और एक फॉर्मेट चुनें।",
+    ageWhenMissing: "लापता होते समय उम्र",
+    currentAgeLabel: "वर्तमान अनुमानित उम्र क्या है?",
+    currentAgeHint: "लापता होने की तारीख और पुरानी उम्र से स्वतः अनुमानित; यदि पता हो तो बदलें।",
+    dateMissingQuestion: "वे कब लापता हुए थे?",
+    yearsMissingPrefix: "लापता अवधि:",
+    yearsSuffix: "वर्ष",
+    ageProgActiveNote: "5 वर्ष से अधिक समय से लापता: बेहतर पहचान के लिए AI द्वारा वर्तमान उम्र का अनुमानित चेहरा बनाया जाएगा (केवल जांचकर्ता रिपोर्ट में दिखाई देगा)।",
+    ageProgSkipNote: "5 वर्ष या उससे कम समय: सामान्य फोटो मिलान का उपयोग होगा (एज प्रोग्रेशन केवल 5 वर्ष से अधिक पर लागू होता है)।",
+    sketchCheckLabel: "अपलोड की गई तस्वीर हाथ से बना / फॉरेंसिक स्केच है",
+    sketchAutoHint: "हमारी प्रणाली स्वचालित रूप से भी स्केच की पहचान करती है और केवल जांचकर्ताओं के लिए पुनर्निर्मित चित्र तैयार करती है।",
+    aiVisualsHeading: "केवल जांचकर्ता हेतु AI जनित चित्र (गोपनीय)",
+    aiAgedTitle: "AI वर्तमान आयु अनुमानित चित्र",
+    aiCaseSketchTitle: "केस स्केच पुनर्निर्माण",
+    aiSightSketchTitle: "साइटिंग स्केच पुनर्निर्माण",
+    viaDirect: "सीधा फोटो मिलान",
+    viaAged: "AI आयु-प्रगति द्वारा मिलान (>5 वर्ष)",
+    viaSketch: "स्केच-टू-फेस AI द्वारा मिलान",
+    viaSketchAged: "स्केच + आयु-प्रगति मिलान",
   }
 };
 
@@ -696,9 +732,17 @@ function registerPage(){
     <input type="hidden" name="latitude" id="reg-lat">
     <input type="hidden" name="longitude" id="reg-lng">
     <div class="row"><label>${esc(t("fullName"))}<input name="name" required maxlength="100"></label>
-      <label>${esc(t("age"))}<input name="age" type="number" min="0" max="120"></label></div>
-    <div class="row"><label>${esc(t("gender"))}<select name="gender"><option value="">${esc(t("selectOpt"))}</option><option value="Female">${esc(t("female"))}</option><option value="Male">${esc(t("male"))}</option><option value="Other">${esc(t("other"))}</option></select></label>
-      <label>${esc(t("dateMissing"))}<input name="date_missing" type="date"></label></div>
+      <label>${esc(t("gender"))}<select name="gender"><option value="">${esc(t("selectOpt"))}</option><option value="Female">${esc(t("female"))}</option><option value="Male">${esc(t("male"))}</option><option value="Other">${esc(t("other"))}</option></select></label></div>
+    <div class="row">
+      <label>${esc(t("dateMissingQuestion"))}<input name="date_missing" id="reg-date-missing" type="date"></label>
+      <label>${esc(t("ageWhenMissing"))}<input name="age" id="reg-age-missing" type="number" min="0" max="120"></label>
+    </div>
+    <div class="row">
+      <label>${esc(t("currentAgeLabel"))}<input name="current_age" id="reg-current-age" type="number" min="0" max="130"><small>${esc(t("currentAgeHint"))}</small></label>
+      <div style="display:flex;align-items:center">
+        <div id="age-prog-hint" class="notice" style="width:100%;display:none;font-size:.86rem"></div>
+      </div>
+    </div>
     <label>${esc(t("lastSeen"))}
       <div class="loc-row">
         <input name="last_seen_location" id="reg-loc" placeholder="${esc(t("lastSeenPh"))}">
@@ -708,6 +752,11 @@ function registerPage(){
     </label>
     <label>${esc(t("marks"))}<textarea name="marks" rows="2" maxlength="500"></textarea></label>
     ${photoField()}
+    <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer;margin-top:4px">
+      <input type="checkbox" name="is_sketch" value="1" style="width:auto">
+      <span>${esc(t("sketchCheckLabel"))}</span>
+    </label>
+    <small style="display:block;color:var(--muted);margin-bottom:8px">${esc(t("sketchAutoHint"))}</small>
     <h3 style="margin:6px 0 0">${esc(t("contactHeading"))}</h3>
     <div class="notice">${esc(t("contactNotice"))}</div>
     <div class="row"><label>${esc(t("yourName"))}<input name="contact_name"></label>
@@ -732,6 +781,49 @@ function registerPage(){
   wirePreview();
   wireLocationBtn("reg-gps-btn", "#reg-loc", "reg-lat", "reg-lng", "reg-gps-status");
 
+  const dateMissingEl = document.getElementById("reg-date-missing");
+  const ageMissingEl = document.getElementById("reg-age-missing");
+  const curAgeEl = document.getElementById("reg-current-age");
+  const hintEl = document.getElementById("age-prog-hint");
+  let curAgeEditedManually = false;
+
+  const updateAgeFeedback = (fromAutoSource) => {
+    let yrs = null;
+    if (dateMissingEl && dateMissingEl.value) {
+      const dm = new Date(dateMissingEl.value + "T00:00:00");
+      if (!isNaN(dm.getTime())) {
+        const diff = (Date.now() - dm.getTime()) / (365.2425 * 86400 * 1000);
+        if (diff >= 0) yrs = Number(diff.toFixed(1));
+      }
+    }
+    const baseAge = ageMissingEl && ageMissingEl.value !== "" ? Number(ageMissingEl.value) : null;
+    if (fromAutoSource && !curAgeEditedManually && yrs !== null && baseAge !== null && !isNaN(baseAge)) {
+      curAgeEl.value = String(Math.min(130, Math.round(baseAge + yrs)));
+    }
+    if (yrs === null && baseAge !== null && curAgeEl && curAgeEl.value !== "") {
+      const ca = Number(curAgeEl.value);
+      if (!isNaN(ca) && ca >= baseAge) yrs = Number((ca - baseAge).toFixed(1));
+    }
+    if (!hintEl) return;
+    if (yrs !== null && yrs > 5) {
+      hintEl.style.display = "block";
+      hintEl.style.borderLeftColor = "var(--accent)";
+      hintEl.innerHTML = `<strong>${esc(t("yearsMissingPrefix"))} ${yrs} ${esc(t("yearsSuffix"))}</strong><br>${esc(t("ageProgActiveNote"))}`;
+    } else if (yrs !== null) {
+      hintEl.style.display = "block";
+      hintEl.style.borderLeftColor = "var(--line)";
+      hintEl.innerHTML = `<strong>${esc(t("yearsMissingPrefix"))} ${yrs} ${esc(t("yearsSuffix"))}</strong><br>${esc(t("ageProgSkipNote"))}`;
+    } else {
+      hintEl.style.display = "none";
+    }
+  };
+  if (dateMissingEl) dateMissingEl.addEventListener("change", () => updateAgeFeedback(true));
+  if (ageMissingEl) ageMissingEl.addEventListener("input", () => updateAgeFeedback(true));
+  if (curAgeEl) curAgeEl.addEventListener("input", () => {
+    curAgeEditedManually = curAgeEl.value.trim() !== "";
+    updateAgeFeedback(false);
+  });
+
   const formEl = document.getElementById("f");
   let draftCase = null;
   formEl.addEventListener("submit", () => {
@@ -740,6 +832,7 @@ function registerPage(){
     draftCase = {
       name: fd.get("name"),
       age: fd.get("age"),
+      current_age: fd.get("current_age"),
       gender: fd.get("gender"),
       date_missing: fd.get("date_missing"),
       last_seen_location: fd.get("last_seen_location"),
@@ -805,6 +898,11 @@ function reportPage(params){
     <input type="hidden" name="latitude" id="sg-lat">
     <input type="hidden" name="longitude" id="sg-lng">
     ${photoField()}
+    <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer;margin-top:4px">
+      <input type="checkbox" name="is_sketch" value="1" style="width:auto">
+      <span>${esc(t("sketchCheckLabel"))}</span>
+    </label>
+    <small style="display:block;color:var(--muted);margin-bottom:8px">${esc(t("sketchAutoHint"))}</small>
     <label>${esc(t("whereSeen"))}
       <div class="loc-row">
         <input name="location" id="sg-loc" required placeholder="${esc(t("whereSeenPh"))}">
@@ -1029,6 +1127,17 @@ async function dashboard(user){
   ({matches:matchesPane, cases:casesPane, sightings:sightingsPane, alerts:alertsPane})[tab](document.getElementById("pane"));
 }
 
+function matchViaBadge(via){
+  const map = {
+    direct: ["Active", t("viaDirect")],
+    age_progressed: ["Probable", t("viaAged")],
+    sketch: ["Verified", t("viaSketch")],
+    sketch_aged: ["Verified", t("viaSketchAged")],
+  };
+  const [cls, txt] = map[via] || ["Active", t("viaDirect")];
+  return `<span class="pill ${cls}">${esc(txt)}</span>`;
+}
+
 async function matchesPane(p){
   p.innerHTML = `<div class="toolbar"><select id="ms"><option value="pending">${esc(t("optPending"))}</option>
     <option value="verified">${esc(t("optVerified"))}</option><option value="rejected">${esc(t("optRejected"))}</option></select></div><div id="list"></div>`;
@@ -1039,24 +1148,36 @@ async function matchesPane(p){
     list.innerHTML = rows.map(m => {
       const lvl = m.score >= 75 ? "hi" : m.score >= 50 ? "mid" : "lo";
       const prefBadge = m.preferred_language === "hi" ? `<span class="pill Verified">हिंदी अलर्ट</span>` : `<span class="pill Active">EN Alert</span>`;
+      const aiThumbs = [];
+      if (m.aged_photo) {
+        const cap = `${esc(m.case_code || "#"+m.case_id)} · ${esc(t("aiAgedTitle"))} (${m.years_missing ?? ">5"} yrs, ~${m.aged_target_age ?? m.current_age ?? "?"} yrs)`;
+        aiThumbs.push(`<div class="img-wrap" style="width:86px" data-zoom="${img(m.aged_photo)}" data-cap="${cap}"><img src="${img(m.aged_photo)}" alt="Aged"><span class="enlarge-hint" style="font-size:.68rem">AI Aged</span></div>`);
+      }
+      if (m.case_reconstructed_photo) {
+        aiThumbs.push(`<div class="img-wrap" style="width:86px" data-zoom="${img(m.case_reconstructed_photo)}" data-cap="${esc(m.case_code || "#"+m.case_id)} · ${esc(t("aiCaseSketchTitle"))}"><img src="${img(m.case_reconstructed_photo)}" alt="Case Sketch AI"><span class="enlarge-hint" style="font-size:.68rem">Sketch AI</span></div>`);
+      }
+      if (m.sighting_reconstructed_photo) {
+        aiThumbs.push(`<div class="img-wrap" style="width:86px" data-zoom="${img(m.sighting_reconstructed_photo)}" data-cap="${esc(m.sighting_code || "#"+m.sighting_id)} · ${esc(t("aiSightSketchTitle"))}"><img src="${img(m.sighting_reconstructed_photo)}" alt="Sighting Sketch AI"><span class="enlarge-hint" style="font-size:.68rem">Sighting AI</span></div>`);
+      }
       return `<div class="card" style="margin-bottom:16px"><div class="match">
         <div>
           <div class="img-wrap" data-zoom="${img(m.case_photo)}" data-cap="${esc(m.case_code || "#"+m.case_id)} · ${esc(m.name)}">
             <img src="${img(m.case_photo)}" alt="Missing person">
             <span class="enlarge-hint">${esc(t("enlargeHint"))}</span>
           </div>
-          <div class="facts" style="margin-top:8px"><strong>${esc(m.case_code || "#"+m.case_id)}: ${esc(m.name)}</strong> ${prefBadge}<br>
-            ${m.age ?? "?"} yrs · ${esc(m.gender||"-")}<br>Last seen: ${esc(m.last_seen_location||"-")}</div>
+          <div class="facts" style="margin-top:8px"><strong>${esc(m.case_code || "#"+m.case_id)}: ${esc(m.name)}</strong> ${prefBadge} ${m.case_is_sketch ? `<span class="pill pending">Sketch</span>` : ""}<br>
+            ${m.age ?? "?"}${m.current_age != null && m.current_age !== m.age ? ` → Now ~${m.current_age}` : ""} yrs · ${esc(m.gender||"-")}${m.years_missing != null ? ` · Missing ${m.years_missing} yrs` : ""}<br>Last seen: ${esc(m.last_seen_location||"-")}</div>
         </div>
-        <div class="score ${lvl}"><b>${m.score}%</b>match<br><span class="pill ${m.status}">${m.status}</span></div>
+        <div class="score ${lvl}"><b>${m.score}%</b>match<br><span class="pill ${m.status}">${m.status}</span><div style="margin-top:6px">${matchViaBadge(m.matched_via)}</div></div>
         <div>
           <div class="img-wrap" data-zoom="${img(m.sighting_photo)}" data-cap="${esc(m.sighting_code || "#"+m.sighting_id)} · ${esc(m.sighting_location)}">
             <img src="${img(m.sighting_photo)}" alt="Sighting">
             <span class="enlarge-hint">${esc(t("enlargeHint"))}</span>
           </div>
-          <div class="facts" style="margin-top:8px"><strong>${esc(m.sighting_code || "#"+m.sighting_id)}</strong><br>
+          <div class="facts" style="margin-top:8px"><strong>${esc(m.sighting_code || "#"+m.sighting_id)}</strong> ${m.sighting_is_sketch ? `<span class="pill pending">Sketch</span>` : ""}<br>
             ${esc(m.sighting_location)}<br>${esc(m.description||"")}<br>${esc(m.seen_at)}</div>
         </div></div>
+        ${aiThumbs.length ? `<div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);display:flex;align-items:center;gap:10px;flex-wrap:wrap"><small style="color:var(--muted);font-weight:600">${esc(t("aiVisualsHeading"))}:</small>${aiThumbs.join("")}</div>` : ""}
         ${m.status==="pending" ? `<div class="actions"><button class="btn ok small" data-a="verify" data-id="${m.id}">${esc(t("verifyNotifyBtn"))}</button>
           <button class="btn bad small" data-a="reject" data-id="${m.id}">${esc(t("rejectBtn"))}</button>
           <a class="btn ghost small" href="#/admin/report/${m.id}">${esc(t("viewReportBtn"))}</a></div>`
@@ -1100,13 +1221,16 @@ async function matchesPane(p){
 const CASE_EXPORT_FIELDS = [
   ["code", "Case ID"],
   ["name", "Name"],
-  ["age", "Age"],
+  ["age", "Age When Missing"],
+  ["current_age", "Current Age"],
+  ["years_missing", "Years Missing"],
   ["gender", "Gender"],
   ["date_missing", "Date Missing"],
   ["last_seen_location", "Last Seen Location"],
   ["latitude", "Latitude"],
   ["longitude", "Longitude"],
   ["marks", "Identifying Marks"],
+  ["is_sketch", "Sketch Uploaded"],
   ["contact_name", "Contact Name"],
   ["contact_phone", "Contact Phone"],
   ["contact_email", "Contact Email"],
@@ -1122,6 +1246,7 @@ const SIGHTING_EXPORT_FIELDS = [
   ["latitude", "Latitude"],
   ["longitude", "Longitude"],
   ["description", "Description"],
+  ["is_sketch", "Sketch Uploaded"],
   ["reporter_name", "Reporter Name"],
   ["reporter_contact", "Reporter Contact"],
   ["report_language", "Report Language"],
@@ -1268,7 +1393,7 @@ async function casesPane(p){
     const rows = await api(`/admin/cases?q=${encodeURIComponent(q.value)}&status=${encodeURIComponent(st.value)}`);
     const tb = document.getElementById("tb");
     tb.innerHTML = rows.length ? `<table><tr><th style="width:34px"><input type="checkbox" class="chk" id="chk-all" title="Select all"></th><th></th><th>Case ID</th><th>Name</th><th>Age</th><th>Last seen</th><th>Lang</th><th>Status</th><th>Registered</th></tr>
-      ${rows.map(c => `<tr style="cursor:pointer" data-id="${c.id}"><td onclick="event.stopPropagation()"><input type="checkbox" class="chk row-chk" data-id="${c.id}"></td><td onclick="event.stopPropagation()"><img src="${img(c.photo)}" alt="" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}"></td><td><strong>${esc(c.code || "#"+c.id)}</strong></td><td>${esc(c.name)}</td><td>${c.age ?? "-"}</td>
+      ${rows.map(c => `<tr style="cursor:pointer" data-id="${c.id}"><td onclick="event.stopPropagation()"><input type="checkbox" class="chk row-chk" data-id="${c.id}"></td><td onclick="event.stopPropagation()"><img src="${img(c.photo)}" alt="" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}"></td><td><strong>${esc(c.code || "#"+c.id)}</strong>${c.aged_photo ? ` <span class="pill pending" title="Age progressed">Aged AI</span>` : ""}${c.is_sketch ? ` <span class="pill Verified" title="Sketch input">Sketch</span>` : ""}</td><td>${esc(c.name)}</td><td>${c.age ?? "-"}${c.current_age != null && c.current_age !== c.age ? ` → ${c.current_age}` : ""}</td>
         <td>${esc(c.last_seen_location||"-")}</td><td><span class="pill">${(c.preferred_language||"en").toUpperCase()}</span></td><td><span class="pill ${esc(c.status)}">${esc(c.status)}</span></td><td>${esc(c.created_at)}</td></tr>`).join("")}</table>`
       : `<div class="empty">No cases found.</div>`;
     wireTableSelection(tb, "export-cases-btn", "cases", rows);
@@ -1281,9 +1406,17 @@ async function casesPane(p){
 async function caseModal(id){
   const {case:c, history} = await api("/admin/cases/"+id);
   const m = document.createElement("div"); m.className = "modal";
+  const aiBlocks = [];
+  if (c.aged_photo) {
+    aiBlocks.push(`<div><div style="font-size:.82rem;font-weight:600;margin-bottom:4px">${esc(t("aiAgedTitle"))} (~${c.aged_target_age ?? c.current_age ?? "?"} yrs)</div><div class="img-wrap" style="width:120px" data-zoom="${img(c.aged_photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(t("aiAgedTitle"))}"><img class="thumb" src="${img(c.aged_photo)}" alt="Aged"><span class="enlarge-hint">🔍</span></div></div>`);
+  }
+  if (c.reconstructed_photo) {
+    aiBlocks.push(`<div><div style="font-size:.82rem;font-weight:600;margin-bottom:4px">${esc(t("aiCaseSketchTitle"))}</div><div class="img-wrap" style="width:120px" data-zoom="${img(c.reconstructed_photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(t("aiCaseSketchTitle"))}"><img class="thumb" src="${img(c.reconstructed_photo)}" alt="Sketch Reconstructed"><span class="enlarge-hint">🔍</span></div></div>`);
+  }
   m.innerHTML = `<div class="box"><div style="display:flex;gap:16px"><div class="img-wrap" style="width:140px;flex-shrink:0" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}"><img class="thumb" src="${img(c.photo)}" alt=""><span class="enlarge-hint">🔍</span></div>
-    <div><h3>${esc(c.code || "#"+c.id)} · ${esc(c.name)}</h3><div class="facts">${c.age ?? "?"} yrs · ${esc(c.gender||"-")}<br>Missing since: ${esc(c.date_missing||"-")}<br>
-    Last seen: ${esc(c.last_seen_location||"-")}<br>Marks: ${esc(c.marks||"-")}<br>Alert Lang: <strong>${(c.preferred_language||"en") === "hi" ? "हिंदी (Hindi)" : "English"}</strong><br>Contact: ${esc(c.contact_name||"")} ${esc(c.contact_phone||"")} ${esc(c.contact_email||"")}</div></div></div>
+    <div><h3>${esc(c.code || "#"+c.id)} · ${esc(c.name)}</h3><div class="facts">${c.age ?? "?"} yrs when missing${c.current_age != null ? ` (Est. now: ${c.current_age} yrs)` : ""} · ${esc(c.gender||"-")}<br>Missing since: ${esc(c.date_missing||"-")}${c.years_missing != null ? ` (${c.years_missing} yrs)` : ""}<br>
+    Last seen: ${esc(c.last_seen_location||"-")}<br>Marks: ${esc(c.marks||"-")}<br>Sketch input: ${c.is_sketch ? "<strong>Yes</strong>" : "No"} · Alert Lang: <strong>${(c.preferred_language||"en") === "hi" ? "हिंदी (Hindi)" : "English"}</strong><br>Contact: ${esc(c.contact_name||"")} ${esc(c.contact_phone||"")} ${esc(c.contact_email||"")}</div></div></div>
+    ${aiBlocks.length ? `<div style="margin-top:14px;padding:10px;border:1px dashed var(--line);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">${esc(t("aiVisualsHeading"))}</div><div style="display:flex;gap:14px;flex-wrap:wrap">${aiBlocks.join("")}</div></div>` : ""}
     <label style="margin-top:14px">Status<select id="ns">${["Active","Under Investigation","Probable Match Found","Verified","Closed"].map(s=>`<option ${s===c.status?"selected":""}>${s}</option>`).join("")}</select></label>
     <h3 style="margin-top:16px">History</h3><ul class="timeline">${history.map(h=>`<li>${esc(h.event)}<small>${esc(h.actor)} · ${esc(h.created_at)}</small></li>`).join("")}</ul>
     <div class="actions"><button class="btn small" id="sv">Save status</button><button class="btn ok small" id="cp">📄 Poster + QR</button><button class="btn ghost small" id="cl">Close</button></div></div>`;
@@ -1306,7 +1439,7 @@ async function sightingsPane(p){
     <div class="tablewrap" id="sg-tb"></div>`;
   const tb = document.getElementById("sg-tb");
   tb.innerHTML = rows.length ? `<table><tr><th style="width:34px"><input type="checkbox" class="chk" id="chk-all" title="Select all"></th><th></th><th>Sighting ID</th><th>Location</th><th>Details</th><th>Reporter</th><th>Time</th></tr>
-    ${rows.map(s=>`<tr><td><input type="checkbox" class="chk row-chk" data-id="${s.id}"></td><td><img src="${img(s.photo)}" alt="" data-zoom="${img(s.photo)}" data-cap="${esc(s.code || "#"+s.id)} · ${esc(s.location)}"></td><td><strong>${esc(s.code || "#"+s.id)}</strong></td><td>${esc(s.location)}</td><td>${esc(s.description||"-")}</td>
+    ${rows.map(s=>`<tr><td><input type="checkbox" class="chk row-chk" data-id="${s.id}"></td><td><img src="${img(s.photo)}" alt="" data-zoom="${img(s.photo)}" data-cap="${esc(s.code || "#"+s.id)} · ${esc(s.location)}">${s.reconstructed_photo ? ` <img src="${img(s.reconstructed_photo)}" alt="Reconstructed" title="Investigator AI Sketch Reconstruction" style="border:2px solid var(--accent)" data-zoom="${img(s.reconstructed_photo)}" data-cap="${esc(s.code || "#"+s.id)} · ${esc(t("aiSightSketchTitle"))}">` : ""}</td><td><strong>${esc(s.code || "#"+s.id)}</strong>${s.is_sketch ? ` <span class="pill Verified">Sketch</span>` : ""}</td><td>${esc(s.location)}</td><td>${esc(s.description||"-")}</td>
     <td>${esc(s.reporter_name||"-")}<br><small>${esc(s.reporter_contact||"")}</small></td><td>${esc(s.created_at)}</td></tr>`).join("")}</table>`
     : `<div class="empty">No sightings yet.</div>`;
   wireTableSelection(tb, "export-sightings-btn", "sightings", rows);
@@ -1357,7 +1490,7 @@ async function reportDetailPage(matchId){
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px">
           <div>
             <h1>Match Report #${m.id}</h1>
-            <div class="facts">Detected: ${esc(m.created_at)} · Cosine distance: ${Number(m.distance).toFixed(4)} · Alert Language: <strong>${prefLang === "hi" ? "हिंदी (Hindi)" : "English"}</strong>
+            <div class="facts">Detected: ${esc(m.created_at)} · Cosine distance: ${Number(m.distance).toFixed(4)} · ${matchViaBadge(m.matched_via)} · Alert Language: <strong>${prefLang === "hi" ? "हिंदी (Hindi)" : "English"}</strong>
               ${gps_distance_km != null ? ` · 📍 GPS Distance: <strong>${gps_distance_km} km</strong>` : ""}
               ${m.reviewed_by ? `<br>Last reviewed by <strong>${esc(m.reviewed_by)}</strong> on ${esc(m.reviewed_at)}` : ""}
             </div>
@@ -1382,11 +1515,11 @@ async function reportDetailPage(matchId){
             </div>
             <div class="facts">
               <strong>${esc(c.code || "#"+c.id)}: ${esc(c.name)}</strong> <span class="pill ${esc(c.status)}">${esc(c.status)}</span><br><br>
-              <strong>Age / Gender:</strong> ${c.age ?? "-"} yrs · ${esc(c.gender || "-")}<br>
-              <strong>Date missing:</strong> ${esc(c.date_missing || "-")}<br>
+              <strong>Age when missing / Now:</strong> ${c.age ?? "-"} yrs${c.current_age != null ? ` → ~${c.current_age} yrs` : ""} · ${esc(c.gender || "-")}<br>
+              <strong>Date missing:</strong> ${esc(c.date_missing || "-")}${c.years_missing != null ? ` (${c.years_missing} yrs missing)` : ""}<br>
               <strong>Last seen location:</strong> ${esc(c.last_seen_location || "-")}${mapLink(c.latitude, c.longitude)}<br>
               <strong>Identifying marks:</strong> ${esc(c.marks || "-")}<br>
-              <strong>Alert Language:</strong> ${prefLang === "hi" ? "हिंदी (Hindi)" : "English"}<br>
+              <strong>Sketch detected:</strong> ${c.is_sketch ? "Yes" : "No"} · <strong>Alert Language:</strong> ${prefLang === "hi" ? "हिंदी (Hindi)" : "English"}<br>
               <strong>Contact person:</strong> ${esc(c.contact_name || "-")}<br>
               <strong>Phone:</strong> ${esc(c.contact_phone || "-")}<br>
               <strong>Email:</strong> ${esc(c.contact_email || "-")}<br>
@@ -1407,6 +1540,7 @@ async function reportDetailPage(matchId){
               <strong>${esc(s.code || "#"+s.id)}</strong><br><br>
               <strong>Location seen:</strong> ${esc(s.location)}${mapLink(s.latitude, s.longitude)}<br>
               <strong>Description:</strong> ${esc(s.description || "-")}<br>
+              <strong>Sketch detected:</strong> ${s.is_sketch ? "Yes" : "No"}<br>
               <strong>Reporter name:</strong> ${esc(s.reporter_name || "-")}<br>
               <strong>Reporter contact:</strong> ${esc(s.reporter_contact || "-")}<br>
               <strong>Reported at:</strong> ${esc(s.created_at)}
@@ -1414,6 +1548,36 @@ async function reportDetailPage(matchId){
           ` : `<div class="empty">Sighting record not found.</div>`}
         </div>
       </div>
+
+      ${(c && (c.aged_photo || c.reconstructed_photo)) || (s && s.reconstructed_photo) ? `<div class="card" style="margin-bottom:20px">
+        <h3>${esc(t("aiVisualsHeading"))}</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:12px">
+          ${c && c.aged_photo ? `<div>
+            <div style="font-weight:600;margin-bottom:6px">${esc(t("aiAgedTitle"))} (${c.years_missing ?? ">5"} yrs missing, ~${c.aged_target_age ?? c.current_age ?? "?"} yrs)</div>
+            <div class="img-wrap" data-zoom="${img(c.aged_photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(t("aiAgedTitle"))}">
+              <img class="thumb" style="max-height:260px" src="${img(c.aged_photo)}" alt="Age progressed">
+              <span class="enlarge-hint">${esc(t("clickEnlarge"))}</span>
+            </div>
+            ${c.age_engine ? `<small style="color:var(--muted)">Engine: ${esc(c.age_engine)}</small>` : ""}
+          </div>` : ""}
+          ${c && c.reconstructed_photo ? `<div>
+            <div style="font-weight:600;margin-bottom:6px">${esc(t("aiCaseSketchTitle"))}</div>
+            <div class="img-wrap" data-zoom="${img(c.reconstructed_photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(t("aiCaseSketchTitle"))}">
+              <img class="thumb" style="max-height:260px" src="${img(c.reconstructed_photo)}" alt="Case Sketch AI">
+              <span class="enlarge-hint">${esc(t("clickEnlarge"))}</span>
+            </div>
+            ${c.sketch_engine ? `<small style="color:var(--muted)">Engine: ${esc(c.sketch_engine)}</small>` : ""}
+          </div>` : ""}
+          ${s && s.reconstructed_photo ? `<div>
+            <div style="font-weight:600;margin-bottom:6px">${esc(t("aiSightSketchTitle"))}</div>
+            <div class="img-wrap" data-zoom="${img(s.reconstructed_photo)}" data-cap="${esc(s.code || "#"+s.id)} · ${esc(t("aiSightSketchTitle"))}">
+              <img class="thumb" style="max-height:260px" src="${img(s.reconstructed_photo)}" alt="Sighting Sketch AI">
+              <span class="enlarge-hint">${esc(t("clickEnlarge"))}</span>
+            </div>
+            ${s.sketch_engine ? `<small style="color:var(--muted)">Engine: ${esc(s.sketch_engine)}</small>` : ""}
+          </div>` : ""}
+        </div>
+      </div>` : ""}
 
       <div class="row">
         <div class="card">

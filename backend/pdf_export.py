@@ -111,6 +111,9 @@ def build_match_report_pdf(
     case_photo_bytes: bytes | None,
     sighting_photo_bytes: bytes | None,
     generated_at: str,
+    aged_photo_bytes: bytes | None = None,
+    case_reconstructed_bytes: bytes | None = None,
+    sighting_reconstructed_bytes: bytes | None = None,
 ) -> bytes:
     f_title = _find_font(32, bold=True)
     f_h2 = _find_font(22, bold=True)
@@ -170,9 +173,11 @@ def build_match_report_pdf(
             sighting_doc.get("longitude"),
         )
     right_x = PAGE_W // 2 + 20
-    draw.text((right_x, y + 24), f"Review: {review_line}", fill=INK, font=f_body)
+    draw.text((right_x, y + 18), f"Review: {review_line}", fill=INK, font=f_body)
+    via_val = _safe_text(match_doc.get("matched_via") or "direct")
+    draw.text((right_x, y + 46), f"Match Channel: {via_val}", fill=MUTED, font=f_small)
     if dist_km is not None:
-        draw.text((right_x, y + 58), f"GPS Distance Between Locations: {dist_km} km", fill=BRAND, font=f_bold)
+        draw.text((right_x, y + 72), f"GPS Distance Between Locations: {dist_km} km", fill=BRAND, font=f_bold)
 
     # Side-by-Side Photos & Structured Metadata
     y = 304
@@ -197,12 +202,19 @@ def build_match_report_pdf(
 
     # Details Block
     y = y + 36 + photo_h + 24
+    c_age_str = f"{_safe_text((case_doc or {}).get('age'))} yrs"
+    if (case_doc or {}).get("current_age") is not None:
+        c_age_str += f" (Est. Now: {case_doc['current_age']} yrs)"
+    c_missing_str = _safe_text((case_doc or {}).get("date_missing"))
+    if (case_doc or {}).get("years_missing") is not None:
+        c_missing_str += f" ({case_doc['years_missing']} yrs missing)"
     c_rows = [
         ("Full Name", _safe_text((case_doc or {}).get("name"))),
-        ("Age / Gender", f"{_safe_text((case_doc or {}).get('age'))} yrs / {_safe_text((case_doc or {}).get('gender'))}"),
-        ("Date Missing", _safe_text((case_doc or {}).get("date_missing"))),
+        ("Age / Gender", f"{c_age_str} / {_safe_text((case_doc or {}).get('gender'))}"),
+        ("Date Missing", c_missing_str),
         ("Last Seen", _safe_text((case_doc or {}).get("last_seen_location"))),
         ("Marks / Clothes", _safe_text((case_doc or {}).get("marks"))),
+        ("Sketch Input", "Yes" if (case_doc or {}).get("is_sketch") else "No"),
         ("Contact Name", _safe_text((case_doc or {}).get("contact_name"))),
         ("Phone", _safe_text((case_doc or {}).get("contact_phone"))),
         ("Email", _safe_text((case_doc or {}).get("contact_email"))),
@@ -215,6 +227,7 @@ def build_match_report_pdf(
         ("Sighting ID", s_code),
         ("Location Seen", _safe_text((sighting_doc or {}).get("location"))),
         ("Description", _safe_text((sighting_doc or {}).get("description"))),
+        ("Sketch Input", "Yes" if (sighting_doc or {}).get("is_sketch") else "No"),
         ("Reporter", _safe_text((sighting_doc or {}).get("reporter_name"))),
         ("Reporter Contact", _safe_text((sighting_doc or {}).get("reporter_contact"))),
         ("Reported At", _safe_text((sighting_doc or {}).get("created_at"))),
@@ -244,6 +257,34 @@ def build_match_report_pdf(
             pages.append(page)
             page, draw = new_page()
             y = 64
+
+    # Investigator-Only AI Generated Images (Age Progression / Sketch Reconstruction)
+    ai_panels = []
+    if aged_photo_bytes:
+        yrs = (case_doc or {}).get("years_missing")
+        tgt_age = (case_doc or {}).get("aged_target_age") or (case_doc or {}).get("current_age")
+        cap = f"Age-Progressed ({yrs} yrs missing" + (f", ~{tgt_age} yrs)" if tgt_age is not None else ")")
+        ai_panels.append((cap, aged_photo_bytes))
+    if case_reconstructed_bytes:
+        ai_panels.append((f"Case Sketch Reconstruction ({c_code})", case_reconstructed_bytes))
+    if sighting_reconstructed_bytes:
+        ai_panels.append((f"Sighting Sketch Reconstruction ({s_code})", sighting_reconstructed_bytes))
+
+    if ai_panels:
+        ensure_space(360)
+        draw.text((MARGIN, y), "Investigator-Only AI Generated Visuals", fill=NAVY, font=f_h2)
+        y += 34
+        draw.line([(MARGIN, y), (PAGE_W - MARGIN, y)], fill=LINE, width=2)
+        y += 14
+        panel_w = min(col_w, (CONTENT_W - 24 * (len(ai_panels) - 1)) // max(1, len(ai_panels)))
+        panel_h = 250
+        for idx, (cap, img_bytes) in enumerate(ai_panels[:3]):
+            px = MARGIN + idx * (panel_w + 24)
+            draw.text((px, y), cap, fill=BRAND, font=f_bold)
+            ai_img = _fit_photo(img_bytes, panel_w, panel_h)
+            page.paste(ai_img, (px, y + 28))
+            draw.rectangle([(px, y + 28), (px + panel_w, y + 28 + panel_h)], outline=LINE, width=2)
+        y += 28 + panel_h + 28
 
     # Case Timeline
     ensure_space(120)

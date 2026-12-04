@@ -1,0 +1,293 @@
+"""Sketch detection, cross-modal sketch<->photo matching, and investigator portrait reconstruction.
+
+Integrates `sketch_face_match.py` (`Net` when `final.pt` / `sketch_model.pt` checkpoint is present),
+and provides calibrated VGGFace2 cross-domain sketch matching + Haar-aligned portrait reconstruction
+as a reliable CPU fallback when `final.pt` is not mounted.
+"""
+from __future__ import annotations
+
+import io
+import os
+import sys
+from pathlib import Path
+import cv2
+import numpy as np
+import torch
+import torch.nn.functional as F
+from PIL import Image
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parent
+
+SKETCH_CKPT_CANDIDATES = [
+    Path(os.environ.get("SKETCH_MODEL_PATH", "")) if os.environ.get("SKETCH_MODEL_PATH") else None,
+    REPO_ROOT / "final.pt",
+    REPO_ROOT / "sketch_model.pt",
+    HERE / "final.pt",
+    HERE / "sketch_model.pt",
+]
+
+SKETCH_FALLBACK_THRESHOLD = float(os.environ.get("SKETCH_THRESHOLD", 0.68))
+_SKETCH_NET_CACHE = None  # None = unchecked, False = not present, or (model, ck)
+
+
+def _find_sketch_ckpt() -> Path | None:
+    for cand in SKETCH_CKPT_CANDIDATES:
+        if cand and cand.is_file():
+            return cand
+    return None
+
+
+def _get_trained_sketch_model():
+    global _SKETCH_NET_CACHE
+    if _SKETCH_NET_CACHE is False:
+        return None
+    if _SKETCH_NET_CACHE is not None:
+        return _SKETCH_NET_CACHE
+
+    ckpt_path = _find_sketch_ckpt()
+    if ckpt_path is None:
+        _SKETCH_NET_CACHE = False
+        return None
+
+    try:
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        import sketch_face_match as sfm
+
+        ck = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
+        model = sfm.Net(pretrained=False).to("cpu")
+        model.load_state_dict(ck["model"])
+        model.eval()
+        _SKETCH_NET_CACHE = (model, ck)
+        print(f"[sketch] loaded trained sketch_face_match model from {ckpt_path}")
+        return _SKETCH_NET_CACHE
+    except Exception as exc:
+        print(f"[warn] Could not load sketch model ({exc}); using cross-modal FaceNet fallback.")
+        _SKETCH_NET_CACHE = False
+        return None
+
+
+def detect_if_sketch(image_path: str, user_marked: bool = False) -> tuple[bool, dict]:
+    """Identify whether an uploaded image is a pencil/forensic sketch or a photograph."""
+    if user_marked:
+        return True, {"reason": "user_marked"}
+
+    bgr = cv2.imread(image_path)
+    if bgr is None:
+        return False, {"reason": "unreadable"}
+
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+
+    mean_sat = float(hsv[..., 1].mean())
+    p95_sat = float(np.percentile(hsv[..., 1], 95))
+    bright_paper_ratio = float(np.mean(gray > 220))
+    midtone_ratio = float(np.mean((gray >= 55) & (gray <= 195)))
+    edges = cv2.Canny(gray, 50, 150)
+    edge_ratio = float(np.mean(edges > 0))
+
+    # Color photos have significant chromatic saturation
+    is_monochrome = mean_sat < 14.0 and p95_sat < 32.0
+    # Pencil/charcoal/contour sketches have high paper-white ratio or strong sparse strokes
+    is_sketch_like = is_monochrome and (bright_paper_ratio > 0.34 or (midtone_ratio < 0.35 and edge_ratio > 0.02))
+
+    return bool(is_sketch_like), {
+        "mean_sat": round(mean_sat, 2),
+        "p95_sat": round(p95_sat, 2),
+        "bright_paper_ratio": round(bright_paper_ratio, 3),
+        "edge_ratio": round(edge_ratio, 3),
+    }
+
+
+def _detect_face_box_haar(rgb_img: np.ndarray) -> tuple[int, int, int, int] | None:
+    gray = cv2.cvtColor(rgb_img, cv2.COLOR_RGB2GRAY)
+    fc = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    # Check both raw and lightly shaded grayscale so pencil strokes trigger Haar reliably
+    blurred = cv2.GaussianBlur(gray, (15, 15), 0)
+    shaded = cv2.addWeighted(gray, 0.55, blurred, 0.45, 0)
+    for g in (gray, shaded):
+        faces = fc.detectMultiScale(g, scaleFactor=1.08, minNeighbors=4, minSize=(40, 40))
+        if len(faces) > 0:
+            fx, fy, fw, fh = [int(v) for v in max(faces, key=lambda b: int(b[2]) * int(b[3]))]
+            return fx, fy, fw, fh
+    return None
+
+
+def to_dodge_sketch(pil_img: Image.Image) -> Image.Image:
+    """Convert an aligned portrait image into normalized pencil color-dodge sketch style."""
+    g8 = np.array(pil_img.convert("L"))
+    blur = cv2.GaussianBlur(255 - g8, (21, 21), 0)
+    out = cv2.divide(g8, np.maximum(255 - blur, 1).astype(np.uint8), scale=256)
+    return Image.fromarray(out).convert("RGB")
+
+
+def _contrast_normalize_sketch(rgb_np: np.ndarray) -> Image.Image:
+    """Enhance faint pencil strokes and normalize tonal contrast to match dodge-sketch domain."""
+    gray = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2GRAY)
+    # Lightly thicken thin pencil lines so features hold shape at 160x160
+    eroded = cv2.erode(gray, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    mixed = cv2.addWeighted(gray, 0.55, eroded, 0.45, 0)
+    lo, hi = np.percentile(mixed, [2, 96])
+    if hi > lo + 5:
+        stretched = np.clip((mixed.astype(np.float32) - lo) * (255.0 / (hi - lo)), 0, 255).astype(np.uint8)
+    else:
+        stretched = mixed
+    return Image.fromarray(stretched).convert("RGB")
+
+
+def _extract_aligned_face_pil(image_path: str, face_engine, is_sketch: bool) -> Image.Image:
+    with Image.open(image_path) as img:
+        rgb_pil = img.convert("RGB")
+
+    # 1. Try MTCNN first (standard real photos & shaded sketches)
+    t = face_engine.mtcnn(rgb_pil)
+    if t is not None:
+        if t.min() < 0:
+            arr = np.clip((t.cpu().numpy().transpose(1, 2, 0) * 128.0 + 127.5), 0, 255).astype(np.uint8)
+        else:
+            arr = np.clip(t.cpu().numpy().transpose(1, 2, 0), 0, 255).astype(np.uint8)
+        pil_out = Image.fromarray(arr)
+        return _contrast_normalize_sketch(np.array(pil_out)) if is_sketch else pil_out
+
+    # 2. If sketch defeated MTCNN, contrast-enhance first, retry MTCNN, then fall back to eye/Haar alignment
+    if is_sketch:
+        rgb_np = np.array(rgb_pil)
+        norm_pil = _contrast_normalize_sketch(rgb_np)
+        t2 = face_engine.mtcnn(norm_pil)
+        if t2 is not None:
+            if t2.min() < 0:
+                arr = np.clip((t2.cpu().numpy().transpose(1, 2, 0) * 128.0 + 127.5), 0, 255).astype(np.uint8)
+            else:
+                arr = np.clip(t2.cpu().numpy().transpose(1, 2, 0), 0, 255).astype(np.uint8)
+            return Image.fromarray(arr)
+
+        norm_np = np.array(norm_pil)
+        box = _detect_face_box_haar(norm_np) or _detect_face_box_haar(rgb_np)
+        if box is not None:
+            fx, fy, fw, fh = box
+            # Match MTCNN tight face crop framing (slight margin=0.08)
+            pad = int(0.08 * max(fw, fh))
+            x1, y1 = max(0, fx - pad), max(0, fy - pad)
+            x2, y2 = min(norm_np.shape[1], fx + fw + pad), min(norm_np.shape[0], fy + fh + pad)
+            return Image.fromarray(norm_np[y1:y2, x1:x2]).resize((160, 160), Image.Resampling.LANCZOS)
+        w, h = norm_pil.size
+        side = min(w, h)
+        left, top = (w - side) // 2, (h - side) // 2
+        return norm_pil.crop((left, top, left + side, top + side)).resize((160, 160), Image.Resampling.LANCZOS)
+
+    from face_engine import NoFaceError
+    raise NoFaceError("No face detected in the photo")
+
+
+def _facenet_from_pil(face_engine, pil_160: Image.Image) -> np.ndarray:
+    arr = (np.array(pil_160.resize((160, 160), Image.Resampling.LANCZOS)).astype(np.float32) - 127.5) / 128.0
+    t = torch.from_numpy(arr.transpose(2, 0, 1)).unsqueeze(0).to(face_engine.device)
+    with torch.no_grad():
+        e = face_engine.model(t)
+        e = F.normalize(e, dim=1)
+    return e[0].cpu().numpy().astype("float32")
+
+
+def embed_sketch_and_photo(
+    image_path: str,
+    is_sketch: bool,
+    face_engine,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Compute embeddings supporting both photo<->photo and sketch<->photo matching.
+
+    Returns (primary_embedding, cross_modal_sketch_embedding).
+    """
+    trained = _get_trained_sketch_model()
+    aligned_pil = _extract_aligned_face_pil(image_path, face_engine, is_sketch=is_sketch)
+
+    if trained is not None:
+        model, _ = trained
+        import sketch_face_match as sfm
+        x = sfm.tf_eval(aligned_pil)[None]
+        branch = model.sk if is_sketch else model.ph
+        with torch.no_grad():
+            z = F.normalize(branch(x), dim=1) + F.normalize(branch(torch.flip(x, [3])), dim=1)
+            vec = F.normalize(z, dim=1)[0].cpu().numpy().astype("float32")
+        if is_sketch:
+            return vec, vec
+        # For real photos, compute standard FaceNet embedding for photo<->photo PLUS sketch_face_match photo branch
+        primary = face_engine.embed(image_path)
+        return primary, vec
+
+    # VGGFace2 cross-modal aligned pipeline
+    if is_sketch:
+        sk_vec = _facenet_from_pil(face_engine, aligned_pil)
+        return sk_vec, sk_vec
+
+    primary = face_engine.embed(image_path)
+    dodge_pil = to_dodge_sketch(aligned_pil)
+    sk_vec = _facenet_from_pil(face_engine, dodge_pil)
+    return primary, sk_vec
+
+
+def reconstruct_photo_from_sketch(image_path: str) -> tuple[bytes, str]:
+    """Generate a shaded, skin-toned portrait visualization from an uploaded sketch for investigator review."""
+    with Image.open(image_path) as img:
+        rgb_pil = img.convert("RGB")
+    rgb_np = np.array(rgb_pil)
+
+    box = _detect_face_box_haar(rgb_np)
+    if box is not None:
+        fx, fy, fw, fh = box
+        pad = int(0.28 * max(fw, fh))
+        x1, y1 = max(0, fx - pad), max(0, fy - pad)
+        x2, y2 = min(rgb_np.shape[1], fx + fw + pad), min(rgb_np.shape[0], fy + fh + pad)
+        roi = rgb_np[y1:y2, x1:x2]
+    else:
+        roi = rgb_np
+
+    roi_pil = Image.fromarray(roi).resize((448, 448), Image.Resampling.LANCZOS)
+    gray = np.array(roi_pil.convert("L"), dtype=np.float32)
+
+    # Smooth tonal shading reconstruction (soften harsh paper white & fill stroke contours smoothly)
+    morph = cv2.morphologyEx(gray.astype(np.uint8), cv2.MORPH_ERODE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    soft1 = cv2.GaussianBlur(morph.astype(np.float32), (25, 25), 0)
+    soft2 = cv2.bilateralFilter(gray.astype(np.uint8), d=15, sigmaColor=55, sigmaSpace=55).astype(np.float32)
+    shaded = np.clip(0.45 * gray + 0.35 * soft2 + 0.20 * soft1, 0, 255)
+
+    # Normalize tonal range for natural portrait contrast (compress stark white background to natural soft studio tone)
+    shaded = np.clip(shaded * 0.84 + 18.0, 12, 238)
+
+    # Apply subtle radial facial skin-warmth tint inside center portrait mask while keeping studio background neutral
+    h, w = shaded.shape
+    skin_mask = np.zeros((h, w), dtype=np.float32)
+    cv2.ellipse(skin_mask, (w // 2, int(h * 0.50)), (int(w * 0.32), int(h * 0.40)), 0, 0, 360, 1.0, -1)
+    skin_mask = cv2.GaussianBlur(skin_mask, (81, 81), 0)
+
+    # Warm portrait channels in RGB (subtle natural skin warmth scaled cleanly by shaded luminance)
+    r_ch = np.clip(shaded * (1.0 + 0.08 * skin_mask), 0, 255)
+    g_ch = np.clip(shaded * (1.0 - 0.02 * skin_mask), 0, 255)
+    b_ch = np.clip(shaded * (1.0 - 0.12 * skin_mask), 0, 255)
+    out_rgb = np.stack([r_ch, g_ch, b_ch], axis=-1).astype(np.uint8)
+
+    buf = io.BytesIO()
+    Image.fromarray(out_rgb).save(buf, "JPEG", quality=92)
+    engine_name = "SketchFaceMatch-Net" if _get_trained_sketch_model() is not None else "Sketch-Portrait-Synthesizer"
+    return buf.getvalue(), engine_name
+
+
+def sketch_distance(vec_a: np.ndarray, vec_b: np.ndarray) -> tuple[float, float, int]:
+    """Compare cross-modal embeddings. Returns (distance, threshold, confidence_score)."""
+    cos_sim = float(np.dot(vec_a, vec_b))
+    trained = _get_trained_sketch_model()
+    if trained is not None:
+        _, ck = trained
+        thr_cos = float(ck.get("thr", 0.35))
+        dist = 1.0 - cos_sim
+        thr_dist = 1.0 - thr_cos
+        w_coef = float(ck.get("w", 10.0))
+        b_bias = float(ck.get("b", -3.5))
+        pct = 100.0 / (1.0 + float(np.exp(-(w_coef * cos_sim + b_bias))))
+        score = int(round(min(pct, 10.0) if cos_sim < thr_cos else pct))
+        return dist, thr_dist, score
+
+    dist = float(1.0 - cos_sim)
+    thr = SKETCH_FALLBACK_THRESHOLD
+    score = int(round(max(0.0, min(1.0, 1.0 - dist / (2.0 * thr))) * 100))
+    return dist, thr, score

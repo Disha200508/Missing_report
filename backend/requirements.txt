@@ -4,6 +4,8 @@ gunicorn
 werkzeug
 numpy
 pillow
+opencv-python-headless
+scikit-learn
 requests
 tqdm
 torch
