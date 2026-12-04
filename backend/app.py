@@ -1014,14 +1014,127 @@ def admin_cases():
     rows = db().missing_persons.find(flt, ADMIN_OMIT).sort("id", -1).limit(300)
     return jsonify(list(rows))
 
+def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False):
+    """Ensure >5-year missing case has age-progressed image + FaceEngine embedding + match scan."""
+    r = d.missing_persons.find_one({"id": case_id})
+    if not r:
+        return None
+    age_meta = compute_age_metadata(r.get("date_missing"), r.get("age"), r.get("current_age"))
+    updates = {}
+    if r.get("years_missing") is None or float(r.get("years_missing") or 0) != age_meta["years_missing"]:
+        updates["years_missing"] = age_meta["years_missing"]
+    if r.get("current_age") is None and age_meta["estimated_current_age"] is not None:
+        updates["current_age"] = age_meta["estimated_current_age"]
+
+    generated_now = False
+    if age_meta["should_age_progress"] and not r.get("aged_photo"):
+        # Recover source image onto disk if ephemeral filesystem restarted
+        src_path = None
+        if r.get("reconstructed_photo"):
+            cand = os.path.join(RECONSTRUCTED_DIR, os.path.basename(r["reconstructed_photo"]))
+            if os.path.isfile(cand):
+                src_path = cand
+            elif r.get("reconstructed_photo_bytes"):
+                os.makedirs(RECONSTRUCTED_DIR, exist_ok=True)
+                with open(cand, "wb") as fp:
+                    fp.write(bytes(r["reconstructed_photo_bytes"]))
+                src_path = cand
+        if src_path is None and r.get("photo"):
+            fld, fn = resolve_photo_path(r["photo"])
+            cand = os.path.join(fld, fn)
+            if os.path.isfile(cand):
+                src_path = cand
+            elif r.get("photo_bytes"):
+                os.makedirs(fld, exist_ok=True)
+                with open(cand, "wb") as fp:
+                    fp.write(bytes(r["photo_bytes"]))
+                src_path = cand
+
+        if src_path and os.path.isfile(src_path):
+            try:
+                ag_bytes, age_engine_name = generate_aged_face(
+                    src_path,
+                    est_age=r.get("age"),
+                    target_age=age_meta["estimated_current_age"],
+                    years_missing=age_meta["years_missing"],
+                )
+                aged_photo = save_generated_bytes(ag_bytes, "aged")
+                ag_full = os.path.join(AGED_DIR, os.path.basename(aged_photo))
+                try:
+                    aged_emb = to_vec(get_engine().embed(ag_full))
+                except Exception:
+                    aged_emb = None
+                updates.update({
+                    "aged_photo": aged_photo,
+                    "aged_photo_bytes": Binary(ag_bytes),
+                    "aged_embedding": aged_emb,
+                    "aged_target_age": age_meta["estimated_current_age"],
+                    "age_engine": age_engine_name,
+                })
+                generated_now = True
+            except Exception as exc:
+                print(f"[warn] On-demand age progression failed for case {case_id}: {exc}")
+
+    if updates:
+        d.missing_persons.update_one({"id": case_id}, {"$set": updates})
+        if generated_now:
+            log(case_id, f"Missing {age_meta['years_missing']} yrs (>5 yrs) — age-progressed image formed & queued for FaceEngine verification")
+    if generated_now or force_verify:
+        try:
+            create_matches(case_id=case_id)
+        except Exception as exc:
+            print(f"[warn] On-demand verification scan failed for case {case_id}: {exc}")
+    return d.missing_persons.find_one({"id": case_id}, ADMIN_OMIT)
+
+
+def _case_matches_enriched(d, case_id: int) -> list[dict]:
+    m_rows = list(d.matches.find({"case_id": case_id}, {"_id": 0}).sort([("score", -1), ("id", -1)]))
+    if not m_rows:
+        return []
+    s_ids = list({m["sighting_id"] for m in m_rows})
+    sights = {s["id"]: s for s in d.sightings.find({"id": {"$in": s_ids}}, ADMIN_OMIT)}
+    out = []
+    for m in m_rows:
+        s = sights.get(m["sighting_id"], {})
+        out.append({
+            **m,
+            "sighting_code": s.get("code") or f"#{m['sighting_id']}",
+            "sighting_location": s.get("location") or "-",
+            "sighting_photo": s.get("photo"),
+            "seen_at": s.get("created_at"),
+        })
+    return out
+
+
 @app.get("/api/admin/cases/<int:case_id>")
 @admin_required
 def admin_case(case_id):
     d = db()
-    r = d.missing_persons.find_one({"id": case_id}, ADMIN_OMIT)
+    r = _ensure_case_aged_and_matched(d, case_id, force_verify=False)
     if not r: return err("Not found", 404)
     hist = list(d.history.find({"case_id": case_id}, {"_id": 0, "event": 1, "actor": 1, "created_at": 1}).sort("id", 1))
-    return jsonify({"case": r, "history": hist})
+    matches = _case_matches_enriched(d, case_id)
+    return jsonify({"case": r, "history": hist, "matches": matches})
+
+
+@app.post("/api/admin/cases/<int:case_id>/verify-aged")
+@admin_required
+def verify_case_aged(case_id):
+    """Run FaceEngine verification of this case (including >5yr aged image) against all sightings."""
+    d = db()
+    before_count = d.matches.count_documents({"case_id": case_id})
+    r = _ensure_case_aged_and_matched(d, case_id, force_verify=True)
+    if not r:
+        return err("Not found", 404)
+    matches = _case_matches_enriched(d, case_id)
+    hist = list(d.history.find({"case_id": case_id}, {"_id": 0, "event": 1, "actor": 1, "created_at": 1}).sort("id", 1))
+    return jsonify({
+        "ok": True,
+        "new_matches": max(0, len(matches) - before_count),
+        "case": r,
+        "matches": matches,
+        "history": hist,
+    })
 
 @app.patch("/api/admin/cases/<int:case_id>/status")
 @admin_required

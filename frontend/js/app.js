@@ -511,8 +511,11 @@ function router(){
   applyChromeLanguage();
   const { path, params } = getRouteInfo();
   const reportMatch = path.match(/^\/admin\/report\/(\d+)$/);
+  const caseReportMatch = path.match(/^\/admin\/case\/(\d+)$/);
   if (reportMatch) {
     reportDetailPage(reportMatch[1]);
+  } else if (caseReportMatch) {
+    caseReportPage(caseReportMatch[1]);
   } else {
     (routes[path] || home)(params);
   }
@@ -1388,12 +1391,12 @@ async function casesPane(p){
   const load = async () => {
     const rows = await api(`/admin/cases?q=${encodeURIComponent(q.value)}&status=${encodeURIComponent(st.value)}`);
     const tb = document.getElementById("tb");
-    tb.innerHTML = rows.length ? `<table><tr><th style="width:34px"><input type="checkbox" class="chk" id="chk-all" title="Select all"></th><th></th><th>Case ID</th><th>Name</th><th>Age</th><th>Last seen</th><th>Lang</th><th>Status</th><th>Registered</th></tr>
+    tb.innerHTML = rows.length ? `<table><tr><th style="width:34px"><input type="checkbox" class="chk" id="chk-all" title="Select all"></th><th></th><th>Case ID</th><th>Name</th><th>Age</th><th>Last seen</th><th>Lang</th><th>Status</th><th>Registered</th><th>Report</th></tr>
       ${rows.map(c => `<tr style="cursor:pointer" data-id="${c.id}"><td onclick="event.stopPropagation()"><input type="checkbox" class="chk row-chk" data-id="${c.id}"></td><td onclick="event.stopPropagation()"><img src="${img(c.photo)}" alt="" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}"></td><td><strong>${esc(c.code || "#"+c.id)}</strong>${c.is_sketch ? ` <span class="pill Verified" title="Sketch input">Sketch</span>` : ""}</td><td>${esc(c.name)}</td><td>${c.age ?? "-"}${c.current_age != null && c.current_age !== c.age ? ` → ${c.current_age}` : ""}</td>
-        <td>${esc(c.last_seen_location||"-")}</td><td><span class="pill">${(c.preferred_language||"en").toUpperCase()}</span></td><td><span class="pill ${esc(c.status)}">${esc(c.status)}</span></td><td>${esc(c.created_at)}</td></tr>`).join("")}</table>`
+        <td>${esc(c.last_seen_location||"-")}</td><td><span class="pill">${(c.preferred_language||"en").toUpperCase()}</span></td><td><span class="pill ${esc(c.status)}">${esc(c.status)}</span></td><td>${esc(c.created_at)}</td><td onclick="event.stopPropagation()"><a class="btn small" href="#/admin/case/${c.id}">${esc(t("viewReportBtn"))}</a></td></tr>`).join("")}</table>`
       : `<div class="empty">No cases found.</div>`;
     wireTableSelection(tb, "export-cases-btn", "cases", rows);
-    document.querySelectorAll("tr[data-id]").forEach(r => r.onclick = (e) => { if (!e.target.closest("img") && !e.target.closest("input")) caseModal(r.dataset.id); });
+    document.querySelectorAll("tr[data-id]").forEach(r => r.onclick = (e) => { if (!e.target.closest("img") && !e.target.closest("input") && !e.target.closest("a")) caseModal(r.dataset.id); });
   };
   const q = document.getElementById("q"), st = document.getElementById("st");
   let timer; q.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 300); }; st.onchange = load; load();
@@ -1415,8 +1418,10 @@ async function caseModal(id){
     ${aiBlocks.length ? `<div style="margin-top:14px"><button type="button" class="btn ghost small" id="reveal-ai-btn">📄 View Full AI Report Images (${aiBlocks.length})</button><div id="case-ai-panel" style="display:none;margin-top:10px;padding:10px;border:1px dashed var(--line);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">${esc(t("aiVisualsHeading"))}</div><div style="display:flex;gap:14px;flex-wrap:wrap">${aiBlocks.join("")}</div></div></div>` : ""}
     <label style="margin-top:14px">Status<select id="ns">${["Active","Under Investigation","Probable Match Found","Verified","Closed"].map(s=>`<option ${s===c.status?"selected":""}>${s}</option>`).join("")}</select></label>
     <h3 style="margin-top:16px">History</h3><ul class="timeline">${history.map(h=>`<li>${esc(h.event)}<small>${esc(h.actor)} · ${esc(h.created_at)}</small></li>`).join("")}</ul>
-    <div class="actions"><button class="btn small" id="sv">Save status</button><button class="btn ok small" id="cp">📄 Poster + QR</button><button class="btn ghost small" id="cl">Close</button></div></div>`;
+    <div class="actions"><a class="btn accent small" id="open-full-case" href="#/admin/case/${c.id}">${esc(t("viewReportBtn"))}</a><button class="btn small" id="sv">Save status</button><button class="btn ok small" id="cp">📄 Poster + QR</button><button class="btn ghost small" id="cl">Close</button></div></div>`;
   document.body.appendChild(m);
+  const fullCaseLink = m.querySelector("#open-full-case");
+  if (fullCaseLink) fullCaseLink.onclick = () => m.remove();
   const revBtn = m.querySelector("#reveal-ai-btn");
   if (revBtn) revBtn.onclick = () => {
     const pan = m.querySelector("#case-ai-panel");
@@ -1467,6 +1472,120 @@ async function alertsPane(p){
         <td>${n.match_id ? `<a class="btn small" href="#/admin/report/${n.match_id}">${esc(t("viewReportBtn"))}</a>` : "-"}</td></tr>`).join("")}</table></div>`
     : `<div class="empty" style="padding:18px 0">${esc(t("noAlertsYet"))}</div>`;
   p.innerHTML = `<h3 style="margin-bottom:10px">${esc(t("adminMatchAlerts"))}</h3>${matchHtml}<h3 style="margin-bottom:10px">${esc(t("familyNotifsSent"))}</h3>${notifHtml}`;
+}
+
+async function caseReportPage(caseId){
+  const me = await api("/me");
+  if (!me.user) return loginView();
+  $app.innerHTML = `<div class="wrap"><div class="empty">${esc(t("loadingReport"))}</div></div>`;
+  try{
+    const data = await api("/admin/cases/" + caseId);
+    const c = data.case, history = data.history || [], matches = data.matches || [];
+    const prefLang = (c && c.preferred_language === "hi") ? "hi" : "en";
+    const yrsMissing = c.years_missing != null ? Number(c.years_missing) : 0;
+    const isOlder5 = yrsMissing > 5;
+    $app.innerHTML = `<div class="wrap">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:18px">
+        <div><a class="btn ghost small" href="#/admin" id="back-cases">← Back to Cases</a></div>
+        <div>${esc(t("signedInAs"))} <strong>${esc(me.user)}</strong></div>
+      </div>
+
+      <div class="card" style="margin-bottom:20px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px">
+          <div>
+            <h1>Full Investigation Report — ${esc(c.code || "#"+c.id)} (${esc(c.name)})</h1>
+            <div class="facts">
+              Status: <span class="pill ${esc(c.status)}">${esc(c.status)}</span> ·
+              Age when missing: <strong>${c.age ?? "-"} yrs</strong>${c.current_age != null ? ` → Est. Current Age: <strong>~${c.current_age} yrs</strong>` : ""} ·
+              Missing duration: <strong>${yrsMissing} yrs</strong>
+            </div>
+          </div>
+          <div class="actions" style="margin-top:0">
+            <button type="button" class="btn accent small" id="verify-aged-btn">🔍 Verify Using Face Matching Model</button>
+            <button type="button" class="btn ok small" id="case-poster-btn">📄 Poster + QR</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="row" style="margin-bottom:20px">
+        <div class="card">
+          <h3>Reported Photo${c.is_sketch ? " (Witness Sketch)" : ""}</h3>
+          <div class="img-wrap" style="margin:10px 0 14px" data-zoom="${img(c.photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(c.name)}">
+            <img class="thumb" style="max-height:340px" src="${img(c.photo)}" alt="Reported">
+            <span class="enlarge-hint">${esc(t("clickEnlarge"))}</span>
+          </div>
+          <div class="facts">
+            <strong>Full Name:</strong> ${esc(c.name)}<br>
+            <strong>Gender:</strong> ${esc(c.gender || "-")}<br>
+            <strong>Date Missing:</strong> ${esc(c.date_missing || "-")}<br>
+            <strong>Last Seen:</strong> ${esc(c.last_seen_location || "-")}<br>
+            <strong>Identifying Marks:</strong> ${esc(c.marks || "-")}<br>
+            <strong>Sketch Input:</strong> ${c.is_sketch ? "<strong>Yes</strong>" : "No"} · <strong>Alert Lang:</strong> ${prefLang === "hi" ? "हिंदी (Hindi)" : "English"}<br>
+            <strong>Contact:</strong> ${esc(c.contact_name || "-")} · ${esc(c.contact_phone || "-")} · ${esc(c.contact_email || "-")}
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>${esc(t("aiAgedTitle"))} (Investigator Only)</h3>
+          ${c.aged_photo ? `
+            <div class="notice" style="margin:8px 0 12px;border-left-color:var(--accent)">
+              Missing <strong>${yrsMissing} years (&gt; 5 years)</strong>: Estimated appearance at age <strong>~${c.aged_target_age ?? c.current_age ?? "?"} yrs</strong>.
+            </div>
+            <div class="img-wrap" style="margin-bottom:10px" data-zoom="${img(c.aged_photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(t("aiAgedTitle"))}">
+              <img class="thumb" style="max-height:340px" src="${img(c.aged_photo)}" alt="Age progressed">
+              <span class="enlarge-hint">${esc(t("clickEnlarge"))}</span>
+            </div>
+            ${c.age_engine ? `<small style="color:var(--muted)">Age Model: ${esc(c.age_engine)}</small>` : ""}
+          ` : `<div class="empty" style="padding:28px 12px">${isOlder5 ? "No aged visual available for this photo." : `Missing ${yrsMissing} yrs (≤ 5 years). Age progression image is generated only when missing for more than 5 years.`}</div>`}
+
+          ${c.reconstructed_photo ? `
+            <h3 style="margin-top:18px">${esc(t("aiCaseSketchTitle"))}</h3>
+            <div class="img-wrap" style="margin-top:8px" data-zoom="${img(c.reconstructed_photo)}" data-cap="${esc(c.code || "#"+c.id)} · ${esc(t("aiCaseSketchTitle"))}">
+              <img class="thumb" style="max-height:260px" src="${img(c.reconstructed_photo)}" alt="Sketch Reconstructed">
+              <span class="enlarge-hint">${esc(t("clickEnlarge"))}</span>
+            </div>
+          ` : ""}
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:20px">
+        <h3>Biometric Verification Against Sightings (${matches.length} Match${matches.length === 1 ? "" : "es"} Found)</h3>
+        ${matches.length ? `<div class="tablewrap" style="margin-top:10px"><table><tr><th>Sighting</th><th>Location</th><th>Overall Score</th><th>Aged Face Verification</th><th>Channel</th><th>Status</th><th>Action</th></tr>
+          ${matches.map(m => `<tr>
+            <td><img src="${img(m.sighting_photo)}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:8px" data-zoom="${img(m.sighting_photo)}" data-cap="${esc(m.sighting_code)}"><strong>${esc(m.sighting_code)}</strong></td>
+            <td>${esc(m.sighting_location)}<br><small>${esc(m.seen_at || "")}</small></td>
+            <td><strong>${m.score}%</strong></td>
+            <td>${m.aged_score != null ? `<span class="pill ${m.aged_score >= 60 ? "Verified" : "pending"}">${m.aged_score}% (dist ${Number(m.aged_distance).toFixed(4)})</span>` : "-"}</td>
+            <td>${matchViaBadge(m.matched_via)}</td>
+            <td><span class="pill ${esc(m.status)}">${esc(m.status)}</span></td>
+            <td><a class="btn small" href="#/admin/report/${m.id}">${esc(t("viewReportBtn"))}</a></td>
+          </tr>`).join("")}</table></div>`
+        : `<div class="empty" style="padding:18px 0">No sighting matches detected yet. Click <strong>Verify Using Face Matching Model</strong> above anytime new sightings arrive.</div>`}
+      </div>
+
+      <div class="card">
+        <h3>${esc(t("timelineHeading"))}</h3>
+        ${history.length ? `<ul class="timeline">${history.map(h => `<li>${esc(h.event)}<small>${esc(h.actor)} · ${esc(h.created_at)}</small></li>`).join("")}</ul>` : `<div class="empty">No history events.</div>`}
+      </div>
+    </div>`;
+
+    document.getElementById("back-cases").onclick = () => { tab = "cases"; };
+    document.getElementById("case-poster-btn").onclick = () => openPosterModal({ ...c, photoSrc: img(c.photo), is_sketch: Boolean(c.is_sketch) }, c.preferred_language || lang);
+    const vBtn = document.getElementById("verify-aged-btn");
+    if (vBtn) vBtn.onclick = async () => {
+      vBtn.disabled = true; vBtn.textContent = "Verifying…";
+      try {
+        const res = await postJSON(`/admin/cases/${caseId}/verify-aged`, {});
+        toast(`Verification complete: ${res.matches.length} match(es) (${res.new_matches} new)`);
+        caseReportPage(caseId);
+      } catch (ex) {
+        toast(ex.message); vBtn.disabled = false; vBtn.textContent = "🔍 Verify Using Face Matching Model";
+      }
+    };
+  } catch (ex) {
+    if (ex.status === 401) return loginView();
+    $app.innerHTML = `<div class="wrap"><div class="card"><div class="error">${esc(ex.message)}</div><a class="btn ghost small" href="#/admin">${esc(t("backToDash"))}</a></div></div>`;
+  }
 }
 
 async function reportDetailPage(matchId){
