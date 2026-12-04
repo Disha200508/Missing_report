@@ -41,14 +41,14 @@ def _get_mtcnn():
         return None
 
 
-def _detect_primary_face_landmarks(orig_rgb: np.ndarray):
+def _detect_primary_face_landmarks(orig_rgb: np.ndarray, mtcnn=None):
     """Return (bbox_xywh, landmarks_dict_or_None) using MTCNN with Haar cascade fallback."""
     oh, ow = orig_rgb.shape[:2]
-    mtcnn = _get_mtcnn()
-    if mtcnn is not None:
+    mtcnn_det = mtcnn if mtcnn is not None else _get_mtcnn()
+    if mtcnn_det is not None:
         try:
             pil_in = Image.fromarray(orig_rgb)
-            boxes, probs, pts = mtcnn.detect(pil_in, landmarks=True)
+            boxes, probs, pts = mtcnn_det.detect(pil_in, landmarks=True)
             if boxes is not None and len(boxes) > 0:
                 best_idx = 0
                 if probs is not None and len(probs) > 1:
@@ -235,6 +235,7 @@ def _run_cv_aging_synthesis(
     target_age: int,
     years_missing: float,
     gender: str | None = None,
+    mtcnn=None,
 ) -> bytes:
     """Forensic facial age-progression synthesis on CPU when external GAN checkpoint is absent.
 
@@ -250,7 +251,7 @@ def _run_cv_aging_synthesis(
         orig_rgb = np.array(im_rgb)
 
     oh, ow = orig_rgb.shape[:2]
-    (fx0, fy0, fw0, fh0), lm = _detect_primary_face_landmarks(orig_rgb)
+    (fx0, fy0, fw0, fh0), lm = _detect_primary_face_landmarks(orig_rgb, mtcnn=mtcnn)
 
     # Tight, landmark-anchored head & collar portrait crop (removes distracting body/crowd background)
     if lm is not None:
@@ -454,6 +455,7 @@ def generate_aged_face(
     target_age: int | None,
     years_missing: float = 10.0,
     gender: str | None = None,
+    mtcnn=None,
 ) -> tuple[bytes, str]:
     """Generate an age-progressed face image via fast CPU AgeProgression-CV (or HRFAE if explicitly enabled)."""
     e_age = int(est_age) if est_age is not None else 22
@@ -468,7 +470,7 @@ def generate_aged_face(
                 return hrfae_bytes, "HRFAE"
 
     try:
-        return _run_cv_aging_synthesis(image_path, e_age, t_age, years_missing, gender=gender), "AgeProgression-CV"
+        return _run_cv_aging_synthesis(image_path, e_age, t_age, years_missing, gender=gender, mtcnn=mtcnn), "AgeProgression-CV"
     except Exception as exc:
         print(f"[warn] CV aging synthesis failed ({exc}); using PIL mature fallback.")
         from PIL import ImageEnhance

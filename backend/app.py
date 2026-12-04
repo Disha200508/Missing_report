@@ -579,11 +579,21 @@ def health():
     ai_backbone = None
     ai_thr = None
     try:
-        eng = get_engine()
-        ai_model = type(eng.model).__name__
-        ai_backbone = getattr(eng, "backbone_name", ai_model)
-        ai_thr = round(float(eng.threshold), 3)
-        ai_ok = True
+        deep_ai = (request.args.get("deep") or "").lower() in ("1", "true", "yes")
+        if engine is not None or deep_ai:
+            eng = get_engine()
+            ai_model = type(eng.model).__name__
+            ai_backbone = getattr(eng, "backbone_name", ai_model)
+            ai_thr = round(float(eng.threshold), 3)
+            ai_ok = True
+        else:
+            from face_engine import _resolve_arcface_path
+            has_arc = _resolve_arcface_path() is not None
+            ai_backbone = os.environ.get("FACE_BACKBONE", "auto").strip().lower()
+            if ai_backbone == "auto":
+                ai_backbone = "arcface" if has_arc else "facenet"
+            ai_model = "IResNet(lazy)" if ai_backbone == "arcface" else "FaceNet(lazy)"
+            ai_ok = True
     except Exception as e:
         ai_error = str(e)
 
@@ -696,6 +706,7 @@ def register_case():
                 target_age=age_meta["estimated_current_age"],
                 years_missing=age_meta["years_missing"],
                 gender=clean(f.get("gender"), 20),
+                mtcnn=getattr(get_engine(), "mtcnn", None),
             )
             aged_photo = save_generated_bytes(ag_bytes, "aged")
             aged_photo_bytes = Binary(ag_bytes)
@@ -1163,6 +1174,7 @@ def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False, r
                     target_age=age_meta["estimated_current_age"],
                     years_missing=age_meta["years_missing"],
                     gender=r.get("gender"),
+                    mtcnn=getattr(get_engine(), "mtcnn", None),
                 )
                 aged_photo = save_generated_bytes(ag_bytes, "aged")
                 ag_full = os.path.join(AGED_DIR, os.path.basename(aged_photo))

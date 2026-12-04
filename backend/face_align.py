@@ -71,8 +71,8 @@ class FaceAligner:
     def align(self, path_or_img):
         """Return a 112x112 RGB uint8 aligned face, or None if no face is found."""
         img = load_rgb(path_or_img)
-        # Very large phone photos slow MTCNN down a lot and do not help accuracy.
-        max_side = 1600
+        # Very large phone photos slow MTCNN down and spike RAM without helping alignment.
+        max_side = 1024
         if max(img.size) > max_side:
             s = max_side / max(img.size)
             img = img.resize((int(img.width * s), int(img.height * s)), Image.BILINEAR)

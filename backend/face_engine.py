@@ -9,15 +9,13 @@ Backbones (env FACE_BACKBONE):
 Embeddings from different backbones are NOT comparable: after switching, run
 `python backend/reembed.py` once so every stored case/sighting is re-embedded.
 """
+import gc
 import os
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from PIL import Image
-from torchvision import transforms
-from torchvision.models import resnet18
-from facenet_pytorch import InceptionResnetV1, MTCNN
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL_CANDIDATES = [
@@ -41,6 +39,8 @@ class FaceEmbedder(nn.Module):
 
     def __init__(self, emb_dim: int = 512):
         super().__init__()
+        from torchvision.models import resnet18
+
         self.backbone = resnet18(weights=None)
         self.backbone.fc = nn.Identity()
         self.head = nn.Sequential(
@@ -51,6 +51,35 @@ class FaceEmbedder(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return F.normalize(self.head(self.backbone(x)), dim=1)
+
+
+def _enable_compact_fp16_forward(model: nn.Module) -> None:
+    """Keep large Conv2d/Linear weights in mmap-backed float16 to cut CPU RAM by ~50% (bit-exact)."""
+    for mod in model.modules():
+        if isinstance(mod, (nn.BatchNorm2d, nn.BatchNorm1d, nn.PReLU)):
+            mod.float()
+        elif isinstance(mod, nn.Conv2d):
+            if mod.weight.dtype == torch.float16:
+                def fwd_c(inp, m=mod):
+                    return F.conv2d(
+                        inp,
+                        m.weight.float(),
+                        m.bias.float() if m.bias is not None else None,
+                        m.stride,
+                        m.padding,
+                        m.dilation,
+                        m.groups,
+                    )
+                mod.forward = fwd_c
+        elif isinstance(mod, nn.Linear):
+            if mod.weight.dtype == torch.float16:
+                def fwd_l(inp, m=mod):
+                    return F.linear(
+                        inp,
+                        m.weight.float(),
+                        m.bias.float() if m.bias is not None else None,
+                    )
+                mod.forward = fwd_l
 
 
 def _resolve_model_path() -> str | None:
@@ -89,7 +118,7 @@ class FaceEngine:
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self._is_resnet_embedder = False
         self._is_arcface = False
-        self._norm = transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD)
+        self._norm = None
 
         backbone_choice = os.environ.get("FACE_BACKBONE", "auto").strip().lower()
         custom_threshold_env = os.environ.get("FACE_THRESHOLD")
@@ -105,24 +134,35 @@ class FaceEngine:
             from iresnet import build_iresnet
             from face_align import FaceAligner
 
-            ckpt = torch.load(arcface_path, map_location="cpu", weights_only=False, mmap=True)  # lower peak RAM
+            ckpt = torch.load(arcface_path, map_location="cpu", weights_only=False, mmap=True)
             state = ckpt["model"] if isinstance(ckpt, dict) and "model" in ckpt else ckpt
-            state = {k: (v.float() if v.is_floating_point() else v) for k, v in state.items()}
             arch = ckpt.get("arch", "r50") if isinstance(ckpt, dict) else "r50"
-            self.model = build_iresnet(arch).to(self.device)
-            self.model.load_state_dict(state, strict=True)
             if custom_threshold_env is not None:
                 self.threshold = float(custom_threshold_env)
             elif isinstance(ckpt, dict) and ckpt.get("threshold") is not None:
                 self.threshold = float(ckpt["threshold"])
             else:
                 self.threshold = DEFAULT_ARCFACE_THRESHOLD
+
+            # Load directly onto meta->mmap/assign without allocating a duplicate ~175 MB float32 copy
+            with torch.device("meta"):
+                self.model = build_iresnet(arch)
+            self.model.load_state_dict(state, strict=True, assign=True)
+            if self.device == "cpu":
+                _enable_compact_fp16_forward(self.model)
+            else:
+                self.model = self.model.float().to(self.device)
             self.aligner = FaceAligner(device=self.device)
             self.mtcnn = self.aligner.mtcnn
             self._is_arcface = True
             del ckpt, state
+            gc.collect()
             print(f"[face] loaded ArcFace IResNet-{arch[1:]} from {arcface_path}, threshold={self.threshold:.3f}")
         elif backbone_choice == "custom":
+            from torchvision import transforms
+            from facenet_pytorch import InceptionResnetV1, MTCNN
+
+            self._norm = transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD)
             model_path = _resolve_model_path()
             if model_path:
                 try:
@@ -156,6 +196,8 @@ class FaceEngine:
                 self.mtcnn = MTCNN(image_size=160, margin=20, device=self.device)
                 print(f"[face] custom model not found, falling back to FaceNet (VGGFace2), threshold={self.threshold:.3f}")
         else:
+            from facenet_pytorch import InceptionResnetV1, MTCNN
+
             # Default production backbone: FaceNet (VGGFace2) with verified face/gender separation
             self.threshold = float(custom_threshold_env) if custom_threshold_env else DEFAULT_FACENET_THRESHOLD
             self.model = InceptionResnetV1(pretrained="vggface2").to(self.device)
@@ -192,9 +234,10 @@ class FaceEngine:
         x = torch.from_numpy(np.ascontiguousarray(face)).permute(2, 0, 1).float()
         x = ((x / 255.0 - 0.5) / 0.5).unsqueeze(0).to(self.device)
         with torch.no_grad():
-            x = torch.cat([x, torch.flip(x, dims=[3])])  # original + mirror, summed
-            e = self.model(x).sum(0, keepdim=True)
+            # Process original and mirrored crop sequentially (batch=1) to minimize peak Conv2d workspace RAM
+            e = self.model(x) + self.model(torch.flip(x, dims=[3]))
             e = F.normalize(e, dim=1)
+        del x, face
         return e[0].cpu().numpy().astype("float32")
 
     def distance(self, a: np.ndarray, b: np.ndarray) -> float:
