@@ -1023,7 +1023,7 @@ def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False):
     """Ensure >5-year missing case has age-progressed image + FaceEngine embedding + match scan."""
     r = d.missing_persons.find_one({"id": case_id})
     if not r:
-        return None
+        return None, None
     age_meta = compute_age_metadata(r.get("date_missing"), r.get("age"), r.get("current_age"))
     updates = {}
     if r.get("years_missing") is None or float(r.get("years_missing") or 0) != age_meta["years_missing"]:
@@ -1032,6 +1032,7 @@ def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False):
         updates["current_age"] = age_meta["estimated_current_age"]
 
     generated_now = False
+    age_error = None
     if age_meta["should_age_progress"] and not r.get("aged_photo"):
         # Recover source image onto disk if ephemeral filesystem restarted
         src_path = None
@@ -1054,8 +1055,16 @@ def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False):
                 with open(cand, "wb") as fp:
                     fp.write(bytes(r["photo_bytes"]))
                 src_path = cand
+        if src_path is None and r.get("photo_bytes"):
+            os.makedirs(MISSING_DIR, exist_ok=True)
+            cand = os.path.join(MISSING_DIR, f"recover_{case_id}.jpg")
+            with open(cand, "wb") as fp:
+                fp.write(bytes(r["photo_bytes"]))
+            src_path = cand
 
-        if src_path and os.path.isfile(src_path):
+        if not src_path or not os.path.isfile(src_path):
+            age_error = "Source photo file missing from storage"
+        else:
             try:
                 ag_bytes, age_engine_name = generate_aged_face(
                     src_path,
@@ -1078,18 +1087,21 @@ def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False):
                 })
                 generated_now = True
             except Exception as exc:
+                age_error = str(exc)
                 print(f"[warn] On-demand age progression failed for case {case_id}: {exc}")
 
     if updates:
         d.missing_persons.update_one({"id": case_id}, {"$set": updates})
         if generated_now:
             log(case_id, f"Missing {age_meta['years_missing']} yrs (>5 yrs) — age-progressed image formed & queued for FaceEngine verification")
+    if age_error:
+        log(case_id, f"Age progression retry note: {age_error}")
     if generated_now or force_verify:
         try:
             create_matches(case_id=case_id)
         except Exception as exc:
             print(f"[warn] On-demand verification scan failed for case {case_id}: {exc}")
-    return d.missing_persons.find_one({"id": case_id}, ADMIN_OMIT)
+    return d.missing_persons.find_one({"id": case_id}, ADMIN_OMIT), age_error
 
 
 def _case_matches_enriched(d, case_id: int) -> list[dict]:
@@ -1115,11 +1127,11 @@ def _case_matches_enriched(d, case_id: int) -> list[dict]:
 @admin_required
 def admin_case(case_id):
     d = db()
-    r = _ensure_case_aged_and_matched(d, case_id, force_verify=False)
+    r, age_error = _ensure_case_aged_and_matched(d, case_id, force_verify=False)
     if not r: return err("Not found", 404)
     hist = list(d.history.find({"case_id": case_id}, {"_id": 0, "event": 1, "actor": 1, "created_at": 1}).sort("id", 1))
     matches = _case_matches_enriched(d, case_id)
-    return jsonify({"case": r, "history": hist, "matches": matches})
+    return jsonify({"case": r, "history": hist, "matches": matches, "age_error": age_error})
 
 
 @app.post("/api/admin/cases/<int:case_id>/verify-aged")
@@ -1128,7 +1140,7 @@ def verify_case_aged(case_id):
     """Run FaceEngine verification of this case (including >5yr aged image) against all sightings."""
     d = db()
     before_count = d.matches.count_documents({"case_id": case_id})
-    r = _ensure_case_aged_and_matched(d, case_id, force_verify=True)
+    r, age_error = _ensure_case_aged_and_matched(d, case_id, force_verify=True)
     if not r:
         return err("Not found", 404)
     matches = _case_matches_enriched(d, case_id)
@@ -1139,6 +1151,7 @@ def verify_case_aged(case_id):
         "case": r,
         "matches": matches,
         "history": hist,
+        "age_error": age_error,
     })
 
 @app.patch("/api/admin/cases/<int:case_id>/status")

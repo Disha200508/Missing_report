@@ -182,8 +182,15 @@ def _run_cv_aging_synthesis(image_path: str, est_age: int, target_age: int, year
 
     h, w = orig_rgb.shape[:2]
     gray = cv2.cvtColor(orig_rgb, cv2.COLOR_RGB2GRAY)
-    fc = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    faces = fc.detectMultiScale(gray, 1.1, 4, minSize=(40, 40))
+    faces = ()
+    try:
+        xml_path = os.path.join(getattr(cv2.data, "haarcascades", ""), "haarcascade_frontalface_default.xml")
+        if xml_path and os.path.isfile(xml_path):
+            fc = cv2.CascadeClassifier(xml_path)
+            if not fc.empty():
+                faces = fc.detectMultiScale(gray, 1.1, 4, minSize=(36, 36))
+    except Exception:
+        faces = ()
     if len(faces) > 0:
         fx, fy, fw, fh = [int(v) for v in max(faces, key=lambda b: int(b[2]) * int(b[3]))]
     else:
@@ -211,9 +218,17 @@ def _run_cv_aging_synthesis(image_path: str, est_age: int, target_age: int, year
     crease_mask = cv2.GaussianBlur(crease_mask, (k, k), 0)[..., None]
 
     aged = orig_rgb.astype(np.float32)
-    # Enhance skin texture slightly with age factor & soften youthful saturation slightly
-    aged = aged + (0.28 + 0.45 * age_factor) * detail * face_mask
-    aged = aged * (1.0 - (0.06 + 0.08 * age_factor) * crease_mask)
+    # Child-to-adult / longer-duration maturation: subtle cheekbone/jaw/brow contour sculpting
+    aged = aged + (0.35 + 0.48 * age_factor) * detail * face_mask
+    aged = aged * (1.0 - (0.08 + 0.09 * age_factor) * crease_mask)
+    if est_age < 18 and tgt_age_eff >= 17:
+        jaw_mask = np.zeros((h, w), dtype=np.float32)
+        cv2.line(jaw_mask, (fx + int(fw * 0.22), fy + int(fh * 0.66)), (fx + int(fw * 0.42), fy + int(fh * 0.90)), 0.7, max(3, fw // 24))
+        cv2.line(jaw_mask, (fx + int(fw * 0.78), fy + int(fh * 0.66)), (fx + int(fw * 0.58), fy + int(fh * 0.90)), 0.7, max(3, fw // 24))
+        cv2.ellipse(jaw_mask, (fx + int(fw * 0.30), fy + int(fh * 0.56)), (max(4, int(fw * 0.11)), max(3, int(fh * 0.06))), 0, 0, 360, 0.45, -1)
+        cv2.ellipse(jaw_mask, (fx + int(fw * 0.70), fy + int(fh * 0.56)), (max(4, int(fw * 0.11)), max(3, int(fh * 0.06))), 0, 0, 360, 0.45, -1)
+        jaw_mask = cv2.GaussianBlur(jaw_mask, (k, k), 0)[..., None]
+        aged = aged * (1.0 - 0.12 * jaw_mask)
 
     # 2. Age-scaled temple / hairline graying (when projected current age >= 35 or missing >= 10 yrs)
     if tgt_age_eff >= 35 or delta_years >= 10:
@@ -255,4 +270,17 @@ def generate_aged_face(
         if hrfae_bytes is not None:
             return hrfae_bytes, "HRFAE"
 
-    return _run_cv_aging_synthesis(image_path, e_age, t_age, years_missing), "AgeProgression-CV"
+    try:
+        return _run_cv_aging_synthesis(image_path, e_age, t_age, years_missing), "AgeProgression-CV"
+    except Exception as exc:
+        print(f"[warn] CV aging synthesis failed ({exc}); using PIL mature fallback.")
+        from PIL import ImageEnhance
+        with Image.open(image_path) as im:
+            out_pil = im.convert("RGB")
+            out_pil.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+            out_pil = ImageEnhance.Contrast(out_pil).enhance(1.08)
+            out_pil = ImageEnhance.Sharpness(out_pil).enhance(1.22)
+            out_pil = ImageEnhance.Color(out_pil).enhance(0.92)
+            buf = io.BytesIO()
+            out_pil.save(buf, "JPEG", quality=92)
+            return buf.getvalue(), "AgeProgression-PIL"
