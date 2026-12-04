@@ -64,6 +64,7 @@ app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = os.environ.get("COOKIE_SECURE", "").lower() in ("1", "true", "yes")
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 app.secret_key = os.environ.get("SECRET_KEY", "change-this-secret-in-production")
 
 CASE_STATUSES = ["Active", "Under Investigation", "Probable Match Found", "Verified", "Closed"]
@@ -594,6 +595,7 @@ def register_case():
     aged_photo_bytes = None
     aged_embedding = None
     age_engine_name = None
+    age_prog_err = None
     if age_meta["should_age_progress"]:
         try:
             src_for_aging = (
@@ -615,6 +617,7 @@ def register_case():
             except Exception:
                 aged_embedding = None
         except Exception as e:
+            age_prog_err = str(e)
             print(f"[warn] Age progression failed: {e}")
 
     d = db()
@@ -663,6 +666,8 @@ def register_case():
         log(case_id, f"Sketch upload identified — investigator preview generated ({sketch_engine_name})")
     if aged_photo:
         log(case_id, f"Missing {age_meta['years_missing']} yrs (>5 yrs) — age-progressed image generated for est. age {age_meta['estimated_current_age']} ({age_engine_name})")
+    elif age_prog_err:
+        log(case_id, f"Age progression could not run during upload ({age_prog_err}); will retry in Full Case Report")
     reg_email_status, reg_email_err = "not_provided", None
     if email:
         try:

@@ -176,7 +176,9 @@ def _run_cv_aging_synthesis(image_path: str, est_age: int, target_age: int, year
     temple/hairline graying scaled to (years_missing, target_age).
     """
     with Image.open(image_path) as im:
-        orig_rgb = np.array(im.convert("RGB"))
+        im_rgb = im.convert("RGB")
+        im_rgb.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+        orig_rgb = np.array(im_rgb)
 
     h, w = orig_rgb.shape[:2]
     gray = cv2.cvtColor(orig_rgb, cv2.COLOR_RGB2GRAY)
@@ -230,8 +232,8 @@ def _run_cv_aging_synthesis(image_path: str, est_age: int, target_age: int, year
         lab[..., 2] = 128.0 + (lab[..., 2] - 128.0) * (1.0 - 0.7 * gw)
         aged = cv2.cvtColor(np.clip(np.rint(lab), 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB).astype(np.float32)
 
-    out_pil = Image.fromarray(np.clip(np.rint(aged), 0, 255).astype(np.uint8))
-    out_pil.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+    out_rgb = np.clip(np.rint(aged), 0, 255).astype(np.uint8)
+    out_pil = Image.fromarray(out_rgb)
     buf = io.BytesIO()
     out_pil.save(buf, "JPEG", quality=92)
     return buf.getvalue()
