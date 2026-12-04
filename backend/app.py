@@ -695,6 +695,7 @@ def register_case():
                 est_age=age,
                 target_age=age_meta["estimated_current_age"],
                 years_missing=age_meta["years_missing"],
+                gender=clean(f.get("gender"), 20),
             )
             aged_photo = save_generated_bytes(ag_bytes, "aged")
             aged_photo_bytes = Binary(ag_bytes)
@@ -744,6 +745,7 @@ def register_case():
         "aged_embedding": aged_embedding,
         "aged_target_age": age_meta["estimated_current_age"] if aged_photo else None,
         "age_engine": age_engine_name,
+        "age_engine_ver": 3 if aged_photo else None,
         "status": "Active",
         "created_at": ts,
         "updated_at": ts,
@@ -1122,7 +1124,7 @@ def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False, r
 
     generated_now = False
     age_error = None
-    if age_meta["should_age_progress"] and (regen_aged or not r.get("aged_photo")):
+    if age_meta["should_age_progress"] and (regen_aged or not r.get("aged_photo") or int(r.get("age_engine_ver") or 0) < 3):
         # Recover source image onto disk if ephemeral filesystem restarted
         src_path = None
         if r.get("reconstructed_photo"):
@@ -1160,6 +1162,7 @@ def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False, r
                     est_age=r.get("age"),
                     target_age=age_meta["estimated_current_age"],
                     years_missing=age_meta["years_missing"],
+                    gender=r.get("gender"),
                 )
                 aged_photo = save_generated_bytes(ag_bytes, "aged")
                 ag_full = os.path.join(AGED_DIR, os.path.basename(aged_photo))
@@ -1173,6 +1176,7 @@ def _ensure_case_aged_and_matched(d, case_id: int, force_verify: bool = False, r
                     "aged_embedding": aged_emb,
                     "aged_target_age": age_meta["estimated_current_age"],
                     "age_engine": age_engine_name,
+                    "age_engine_ver": 3,
                 })
                 generated_now = True
             except Exception as exc:
